@@ -8,9 +8,9 @@
  */
 
 #include "symtable.h"
+#include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 /** @brief Minimální počáteční kapacita tabulky (mocnina dvou) */
 #define SYMTABLE_MIN_CAPACITY 8
@@ -18,6 +18,10 @@
 /** @brief Čitatel a jmenovatel maximálního faktoru zaplnění (75 %) */
 #define SYMTABLE_MAX_LOAD_NUM 3
 #define SYMTABLE_MAX_LOAD_DEN 4
+
+/** @brief Kontrola, že minimální kapacita je mocnina 2 */
+static_assert((SYMTABLE_MIN_CAPACITY & (SYMTABLE_MIN_CAPACITY - 1)) == 0,
+              "SYMTABLE_MIN_CAPACITY musi byt mocnina dvou!");
 
 /**
  * @brief Vnitřní struktura tabulky symbolů
@@ -27,3 +31,37 @@ struct symtable {
   size_t capacity;
   size_t count;
 };
+
+/**
+ * @brief Vypočítá platnou kapacitu tabulky jako mocninu dvou.
+ *
+ * @details Zaokrouhlí požadovanou kapacitu nahoru na nejbližší mocninu dvou.
+ * Garantuje, že výstupní kapacita je minimálně
+ * `SYMTABLE_MIN_CAPACITY`.
+ *
+ * @param req_cap Požadovaná počáteční kapacita.
+ * @param out_cap Ukazatel na proměnnou pro uložení výsledné kapacity
+ * (nesmí být NULL).
+ * @return true Pokud byl výpočet úspěšný.
+ * @return false Pokud požadovaná kapacita překročí bezpečnou hranici `SIZE_MAX
+ * / 2`, kapacita by přetekla v size_t.
+ */
+static bool calculate_capacity(size_t req_cap, size_t *out_cap) {
+  assert(out_cap != NULL);
+
+  if (req_cap <= SYMTABLE_MIN_CAPACITY) {
+    *out_cap = SYMTABLE_MIN_CAPACITY;
+    return true;
+  }
+
+  size_t cap = SYMTABLE_MIN_CAPACITY;
+  while (cap < req_cap) {
+    if (cap > SIZE_MAX / 2) {
+      return false;
+    }
+    cap <<= 1; // cap *= 2;
+  }
+
+  *out_cap = cap;
+  return true;
+}
