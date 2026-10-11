@@ -14,7 +14,7 @@
 #include <stddef.h>
 
 /**
- * @brief Typ výsledku operací s tabulkou symbolů
+ * @brief Typ výsledku operací s tabulkou symbolů.
  */
 typedef enum {
   SYMTABLE_OK,
@@ -23,7 +23,7 @@ typedef enum {
 } symtable_result_t;
 
 /**
- * @brief Typ symbolu (proměnná nebo funkce)
+ * @brief Typ symbolu (proměnná nebo funkce).
  * @note První hodnota SYMBOL_VAR musí mít hodnotu 0, protože se využívá
  * při nulování nově alokované struktury v `symtable_insert`.
  */
@@ -42,9 +42,8 @@ typedef enum {
 } type_t;
 
 /**
- * @brief Reprezentace jednoho parametru funkce
- * @note Vlastníkem řetězce `name` je tabulka symbolů. Při rušení funkce
- * je `name` automaticky uvolněn v `symtable_free`.
+ * @brief Reprezentace jednoho parametru funkce.
+ * @note Vlastnictví paměti viz `struct symbol`.
  */
 typedef struct {
   char *name;
@@ -56,9 +55,9 @@ typedef struct {
  * Platná větev unie `data` se určuje podle `kind`.
  *
  * Vlastnictví paměti (uvolňuje `symtable_free`):
- *  - `name`: Kopíruje `symtable_insert` při vložení.
- *  - `data.func.params`: Pole alokuje a jednorázově nastavuje volající.
- *  - `param_t.name`: Alokuje volající (`malloc` + kopie).
+ * `name`: Kopíruje `symtable_insert` při vložení.
+ * `data.func.params`: Pole alokuje a jednorázově nastavuje volající.
+ * `param_t.name`: Alokuje volající (`malloc` + kopie).
  *
  * Invariant parametrů (`kind == SYMBOL_FUNC`):
  * `params` je `NULL` právě tehdy, když `param_count` je `0`.
@@ -88,44 +87,41 @@ typedef struct symbol symbol_t;
 typedef struct symtable symtable_t;
 
 /**
- * @brief Alokuje a inicializuje novou tabulku symbolů
- * @param initial_capacity Počáteční kapacita tabulky. Je-li předána 0, použije
- * se výchozí interní kapacita tabulky.
- * @return Ukazatel na vytvořenou tabulku, nebo NULL při selhání alokace
+ * @brief Alokuje a inicializuje novou tabulku symbolů.
+ * @param initial_capacity Požadovaná počáteční kapacita tabulky. Hodnoty pod
+ * minimem se zvýší na minimum, kapacita se zaokrouhlí na mocninu dvou.
+ * @return Ukazatel na vytvořenou tabulku, nebo NULL při selhání alokace či
+ * přetečení kapacity.
  */
 symtable_t *symtable_init(size_t initial_capacity);
 
 /**
- * @brief Zruší tabulku symbolů a uvolní veškerou jí alokovanou paměť
- * @details Uvolní tabulku i alokované položky dle pravidel vlastnictví.
- * @param table Ukazatel na rušenou tabulku
+ * @brief Zruší tabulku symbolů a uvolní veškerou paměť, kterou vlastní.
+ * Pravidla uvolňování paměti viz `struct symbol`.
+ * @param table Ukazatel na rušenou tabulku symbolů (může být NULL).
  */
 void symtable_free(symtable_t *table);
 
 /**
+ * @brief Vyhledá symbol v tabulce podle zadaného klíče.
+ * @param table Ukazatel na tabulku symbolů (nesmí být NULL).
+ * @param key Vyhledávaný identifikátor (nesmí být NULL).
+ * @return Ukazatel na nalezený symbol, nebo NULL pokud nebyl nalezen.
+ */
+symbol_t *symtable_search(const symtable_t *table, const char *key);
+
+/**
  * @brief Vloží nový klíč do tabulky symbolů a vrátí ukazatel na vytvořenou
- * položku.
- *
- * @details Kopíruje `key` a vynuluje novou strukturu (`kind = SYMBOL_VAR`,
- * `params = NULL`), což zaručuje bezpečný stav pro `symtable_free`.
- *
- * @param table Ukazatel na tabulku symbolů
- * @param key Identifikátor symbolu
- * @param out Výstupní ukazatel na adresu vytvořeného symbolu (při selhání
- * zapíše `NULL`)
- * @return SYMTABLE_OK při úspěšném vložení
- * @return SYMTABLE_ERR_ALREADY_EXISTS pokud klíč v tabulce již existuje
- * @return SYMTABLE_ERR_ALLOC při selhání alokace paměti
+ * položku (zpočátku typu SYMBOL_VAR s vynulovanými daty).
+ * @param table Ukazatel na tabulku symbolů (nesmí být NULL).
+ * @param key Identifikátor symbolu (nesmí být NULL).
+ * @param out Nesmí být NULL. Při SYMTABLE_OK se do *out uloží vytvořený symbol,
+ * jinak se do *out zapíše NULL.
+ * @return SYMTABLE_OK při úspěšném vložení.
+ * @return SYMTABLE_ERR_ALREADY_EXISTS pokud klíč v tabulce již existuje.
+ * @return SYMTABLE_ERR_ALLOC při selhání alokace paměti.
  */
 symtable_result_t symtable_insert(symtable_t *table, const char *key,
                                   symbol_t **out);
-
-/**
- * @brief Vyhledá symbol v tabulce podle zadaného klíče
- * @param table Ukazatel na tabulku symbolů
- * @param key Vyhledávaný identifikátor
- * @return Ukazatel na nalezený symbol, nebo NULL pokud nebyl nalezen
- */
-symbol_t *symtable_search(const symtable_t *table, const char *key);
 
 #endif // SYMTABLE_H
