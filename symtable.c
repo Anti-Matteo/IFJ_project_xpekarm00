@@ -229,3 +229,52 @@ symbol_t *symtable_search(const symtable_t *table, const char *key) {
 
   return table->buckets[slot];
 }
+
+/**
+ * @brief Vloží nový symbol do tabulky symbolů (zpočátku typu SYMBOL_VAR s
+ * vynulovanými daty).
+ *
+ * @param table Ukazatel na tabulku symbolů (nesmí být NULL).
+ * @param key Jméno vkládaného symbolu (nesmí být NULL).
+ * @param out Nesmí být NULL. Při SYMTABLE_OK se do `*out` uloží vytvořený
+ * symbol, jinak se do `*out` zapíše NULL.
+ * @return SYMTABLE_OK při úspěchu.
+ * @return SYMTABLE_ERR_ALREADY_EXISTS při duplicitě.
+ * @return SYMTABLE_ERR_ALLOC při selhání alokace.
+ */
+symtable_result_t symtable_insert(symtable_t *table, const char *key,
+                                  symbol_t **out) {
+  assert(table != NULL);
+  assert(key != NULL);
+  assert(out != NULL);
+
+  size_t slot = find_slot(table, key);
+
+  assert(slot < table->capacity);
+
+  if (table->buckets[slot] != NULL) {
+    *out = NULL;
+    return SYMTABLE_ERR_ALREADY_EXISTS;
+  }
+
+  char *key_copy = str_dup(key);
+  if (!key_copy) {
+    *out = NULL;
+    return SYMTABLE_ERR_ALLOC;
+  }
+
+  symbol_t *sym = calloc(1, sizeof *sym);
+  if (!sym) {
+    free(key_copy);
+    *out = NULL;
+    return SYMTABLE_ERR_ALLOC;
+  }
+
+  sym->name = key_copy;
+
+  table->buckets[slot] = sym;
+  table->count++;
+
+  *out = sym;
+  return SYMTABLE_OK;
+}
