@@ -99,3 +99,50 @@ symtable_t *symtable_init(size_t initial_capacity) {
 
   return table;
 }
+
+/**
+ * @brief Uvolní veškerou paměť alokovanou pro jeden symbol.
+ *
+ * @details Rozlišuje druh symbolu (`kind`). U funkcí uvolní jména všech
+ * parametrů a pole parametrů. Nakonec uvolní jméno symbolu a samotnou
+ * strukturu.
+ *
+ * @param sym Ukazatel na uvolňovaný symbol (může být NULL).
+ */
+static void symbol_free(symbol_t *sym) {
+  if (!sym) {
+    return;
+  }
+
+  if (sym->kind == SYMBOL_FUNC && sym->data.func.params) {
+    for (size_t i = 0; i < sym->data.func.param_count; i++) {
+      free(sym->data.func.params[i].name);
+    }
+    free(sym->data.func.params);
+  }
+
+  free(sym->name);
+  free(sym);
+}
+
+/**
+ * @brief Uvolní tabulku symbolů a veškerou jí vlastněnou paměť.
+ *
+ * @details Prochází všech `capacity` slotů (obsazené sloty jsou rozptýlené po
+ * celém poli podle hashovací funkce) a uvolňuje uložené symboly pomocí
+ * `symbol_free`. Nakonec uvolní pole `buckets` a samotnou tabulku.
+ *
+ * @param table Ukazatel na uvolňovanou tabulku symbolů (může být NULL).
+ */
+void symtable_free(symtable_t *table) {
+  if (!table) {
+    return;
+  }
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    symbol_free(table->buckets[i]);
+  }
+
+  free(table->buckets);
+  free(table);
+}
