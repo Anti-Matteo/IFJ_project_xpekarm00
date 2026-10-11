@@ -65,3 +65,37 @@ static bool calculate_capacity(size_t req_cap, size_t *out_cap) {
   *out_cap = cap;
   return true;
 }
+
+/**
+ * @brief Alokuje a inicializuje novou tabulku symbolů.
+ *
+ * @details Zaokrouhlí `initial_capacity` na nejbližší mocninu dvou
+ * (min. `SYMTABLE_MIN_CAPACITY`). Při selhání alokace nebo přetečení kapacity
+ * vrací `NULL` a uvolní rozpracovanou paměť.
+ *
+ * @param initial_capacity Požadovaná kapacita (hodnoty pod minimem se zvýší na
+ * minimum).
+ * @return Ukazatel na inicializovanou tabulku, nebo `NULL` při selhání.
+ */
+symtable_t *symtable_init(size_t initial_capacity) {
+  size_t capacity;
+  if (!calculate_capacity(initial_capacity, &capacity)) {
+    return NULL;
+  }
+
+  symtable_t *table = malloc(sizeof *table);
+  if (!table) {
+    return NULL;
+  }
+
+  table->buckets = calloc(capacity, sizeof(symbol_t *));
+  if (!table->buckets) {
+    free(table);
+    return NULL;
+  }
+
+  table->capacity = capacity;
+  table->count = 0;
+
+  return table;
+}
