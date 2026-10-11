@@ -20,7 +20,7 @@
 #define SYMTABLE_MAX_LOAD_NUM 3
 #define SYMTABLE_MAX_LOAD_DEN 4
 
-/** @brief Kontrola, že minimální kapacita je mocnina 2 */
+// Kontrola, že minimální kapacita je mocnina dvou.
 _Static_assert((SYMTABLE_MIN_CAPACITY & (SYMTABLE_MIN_CAPACITY - 1)) == 0,
                "SYMTABLE_MIN_CAPACITY musi byt mocnina dvou!");
 
@@ -33,12 +33,11 @@ struct symtable {
   size_t count;
 };
 
+/* --- Interní pomocné funkce --- */
+
 /**
- * @brief Vypočítá platnou kapacitu tabulky jako mocninu dvou.
- *
- * @details Zaokrouhlí požadovanou kapacitu nahoru na nejbližší mocninu dvou.
- * Garantuje, že výstupní kapacita je minimálně
- * `SYMTABLE_MIN_CAPACITY`.
+ * @brief Vypočítá platnou kapacitu jako mocninu dvou (min.
+ * SYMTABLE_MIN_CAPACITY).
  *
  * @param req_cap Požadovaná počáteční kapacita.
  * @param out_cap Ukazatel na proměnnou pro uložení výsledné kapacity
@@ -68,15 +67,86 @@ static bool calculate_capacity(size_t req_cap, size_t *out_cap) {
 }
 
 /**
+ * @brief Uvolní veškerou paměť alokovanou pro jeden symbol včetně jeho dat.
+ *
+ * @param sym Ukazatel na uvolňovaný symbol (může být NULL).
+ */
+static void symbol_free(symbol_t *sym) {
+  if (!sym) {
+    return;
+  }
+
+  if (sym->kind == SYMBOL_FUNC && sym->data.func.params) {
+    for (size_t i = 0; i < sym->data.func.param_count; i++) {
+      free(sym->data.func.params[i].name);
+    }
+    free(sym->data.func.params);
+  }
+
+  free(sym->name);
+  free(sym);
+}
+
+/**
+ * @brief Vypočítá plný size_t hash řetězce pomocí algoritmu djb2 (bez redukce
+ * kapacity).
+ *
+ * @param str Nulou ukončený řetězec (nesmí být NULL).
+ * @return Vypočítaná hodnota hashe.
+ */
+static size_t hash_function(const char *str) {
+  assert(str != NULL);
+
+  size_t hash = 5381;
+  while (*str) {
+    hash = ((hash << 5) + hash) + (unsigned char)(*str);
+    str++;
+  }
+
+  return hash;
+}
+
+/**
+ * @brief Najde slot s hledaným klíčem nebo první volný slot pomocí lineárního
+ * sondování.
+ *
+ * Spoléhá na kapacitu jako mocninu 2 a maskování `(capacity - 1)`. Vyhledávání
+ * smí skončit na prvním NULL pouze díky tomu, že tabulka nepodporuje mazání.
+ *
+ * @param table Ukazatel na tabulku symbolů (nesmí být NULL).
+ * @param key Jméno hledaného/vkládaného symbolu (nesmí být NULL).
+ * @return Index slotu s hledaným klíčem, index prvního volného slotu
+ * nebo hodnota `capacity`, pokud je tabulka plná a klíč v ní není.
+ */
+static size_t find_slot(const symtable_t *table, const char *key) {
+  assert(table != NULL);
+  assert(key != NULL);
+
+  size_t hash = hash_function(key);
+  size_t start_index = hash & (table->capacity - 1);
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    size_t index = (start_index + i) & (table->capacity - 1);
+    symbol_t *sym = table->buckets[index];
+
+    if (sym == NULL || strcmp(sym->name, key) == 0) {
+      return index;
+    }
+  }
+
+  return table->capacity;
+}
+
+/* --- Veřejné funkce rozhraní --- */
+
+/**
  * @brief Alokuje a inicializuje novou tabulku symbolů.
  *
- * @details Zaokrouhlí `initial_capacity` na nejbližší mocninu dvou
- * (min. `SYMTABLE_MIN_CAPACITY`). Při selhání alokace nebo přetečení kapacity
- * vrací `NULL` a uvolní rozpracovanou paměť.
+ * Zaokrouhlí kapacitu na mocninu 2 (min. SYMTABLE_MIN_CAPACITY). Při selhání
+ * alokace vrací NULL a bezpečně uvolní veškerou paměť.
  *
- * @param initial_capacity Požadovaná kapacita (hodnoty pod minimem se zvýší na
- * minimum).
- * @return Ukazatel na inicializovanou tabulku, nebo `NULL` při selhání.
+ * @param initial_capacity Požadovaná počáteční kapacita.
+ * @return Ukazatel na inicializovanou tabulku, nebo NULL při selhání.
  */
 symtable_t *symtable_init(size_t initial_capacity) {
   size_t capacity;
@@ -102,36 +172,7 @@ symtable_t *symtable_init(size_t initial_capacity) {
 }
 
 /**
- * @brief Uvolní veškerou paměť alokovanou pro jeden symbol.
- *
- * @details Rozlišuje druh symbolu (`kind`). U funkcí uvolní jména všech
- * parametrů a pole parametrů. Nakonec uvolní jméno symbolu a samotnou
- * strukturu.
- *
- * @param sym Ukazatel na uvolňovaný symbol (může být NULL).
- */
-static void symbol_free(symbol_t *sym) {
-  if (!sym) {
-    return;
-  }
-
-  if (sym->kind == SYMBOL_FUNC && sym->data.func.params) {
-    for (size_t i = 0; i < sym->data.func.param_count; i++) {
-      free(sym->data.func.params[i].name);
-    }
-    free(sym->data.func.params);
-  }
-
-  free(sym->name);
-  free(sym);
-}
-
-/**
- * @brief Uvolní tabulku symbolů a veškerou jí vlastněnou paměť.
- *
- * @details Prochází všech `capacity` slotů (obsazené sloty jsou rozptýlené po
- * celém poli podle hashovací funkce) a uvolňuje uložené symboly pomocí
- * `symbol_free`. Nakonec uvolní pole `buckets` a samotnou tabulku.
+ * @brief Uvolní tabulku symbolů a veškerou paměť, kterou vlastní.
  *
  * @param table Ukazatel na uvolňovanou tabulku symbolů (může být NULL).
  */
@@ -149,23 +190,21 @@ void symtable_free(symtable_t *table) {
 }
 
 /**
- * @brief Vypočítá hash řetězce pomocí klasického algoritmu djb2.
+ * @brief Vyhledá symbol v tabulce podle jeho jména.
  *
- * @details Násobí dosavadní hash číslem 33 (`(hash << 5) + hash`) a přičítá
- * hodnotu bajtu. Vrací plnou hodnotu `size_t`; redukci na kapacitu tabulky
- * `(hash & (capacity - 1))` provádí až volající.
- *
- * @param str Nulou ukončený řetězec. Nesmí být NULL.
- * @return Vypočítaná hodnota hashe.
+ * @param table Ukazatel na tabulku symbolů (nesmí být NULL).
+ * @param key Klíč vyhledávaného symbolu (nesmí být NULL).
+ * @return Ukazatel na nalezený symbol, nebo `NULL`, pokud symbol neexistuje.
  */
-static size_t hash_function(const char *str) {
-  assert(str != NULL);
+symbol_t *symtable_search(const symtable_t *table, const char *key) {
+  assert(table != NULL);
+  assert(key != NULL);
 
-  size_t hash = 5381;
-  while (*str) {
-    hash = ((hash << 5) + hash) + (unsigned char)(*str);
-    str++;
+  size_t slot = find_slot(table, key);
+
+  if (slot == table->capacity || table->buckets[slot] == NULL) {
+    return NULL;
   }
 
-  return hash;
+  return table->buckets[slot];
 }
