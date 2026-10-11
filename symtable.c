@@ -137,6 +137,27 @@ static size_t find_slot(const symtable_t *table, const char *key) {
   return table->capacity;
 }
 
+/**
+ * @brief Vytvoří dynamicky alokovanou kopii řetězce (náhrada za ne-standardní
+ * strdup).
+ *
+ * @param str Nulou ukončený řetězec k překopírování (nesmí být NULL).
+ * @return Ukazatel na nově alokovanou kopii řetězce, nebo NULL při selhání
+ * alokace.
+ */
+static char *str_dup(const char *str) {
+  assert(str != NULL);
+
+  size_t len = strlen(str) + 1;
+  char *copy = malloc(len);
+  if (!copy) {
+    return NULL;
+  }
+
+  memcpy(copy, str, len);
+  return copy;
+}
+
 /* --- Veřejné funkce rozhraní --- */
 
 /**
