@@ -11,6 +11,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 /** @brief Minimální počáteční kapacita tabulky (mocnina dvou) */
 #define SYMTABLE_MIN_CAPACITY 8
@@ -20,8 +21,8 @@
 #define SYMTABLE_MAX_LOAD_DEN 4
 
 /** @brief Kontrola, že minimální kapacita je mocnina 2 */
-static_assert((SYMTABLE_MIN_CAPACITY & (SYMTABLE_MIN_CAPACITY - 1)) == 0,
-              "SYMTABLE_MIN_CAPACITY musi byt mocnina dvou!");
+_Static_assert((SYMTABLE_MIN_CAPACITY & (SYMTABLE_MIN_CAPACITY - 1)) == 0,
+               "SYMTABLE_MIN_CAPACITY musi byt mocnina dvou!");
 
 /**
  * @brief Vnitřní struktura tabulky symbolů
@@ -145,4 +146,26 @@ void symtable_free(symtable_t *table) {
 
   free(table->buckets);
   free(table);
+}
+
+/**
+ * @brief Vypočítá hash řetězce pomocí klasického algoritmu djb2.
+ *
+ * @details Násobí dosavadní hash číslem 33 (`(hash << 5) + hash`) a přičítá
+ * hodnotu bajtu. Vrací plnou hodnotu `size_t`; redukci na kapacitu tabulky
+ * `(hash & (capacity - 1))` provádí až volající.
+ *
+ * @param str Nulou ukončený řetězec. Nesmí být NULL.
+ * @return Vypočítaná hodnota hashe.
+ */
+static size_t hash_function(const char *str) {
+  assert(str != NULL);
+
+  size_t hash = 5381;
+  while (*str) {
+    hash = ((hash << 5) + hash) + (unsigned char)(*str);
+    str++;
+  }
+
+  return hash;
 }
