@@ -10,6 +10,7 @@
 #ifndef SCANNER_H
 #define SCANNER_H
 #include <stdbool.h>
+#include <stdio.h>
 
 /**
  * @brief Typ tokenu, včetně klíčových slov.
@@ -34,8 +35,6 @@ typedef enum
     TOK_NEQ,
     TOK_LE,
     TOK_GE,
-    TOK_ELESS,
-    TOK_EGREATER,
     TOK_COMMA,
     TOK_ASSIGN,
     TOK_COLON,
@@ -68,13 +67,21 @@ typedef enum
     TOK_KW_TYPE,
 } token_type;
 
+typedef union
+{
+    int int_value;
+    double double_value;
+    char *string_value;
+    char *id_value;
+} tok_value;
+
 /**
  * @brief Struktura pro jeden token.
  */
 typedef struct
 {
     token_type type;
-    char *value;
+    tok_value value;
     int line;
 } token;
 
@@ -84,8 +91,40 @@ typedef struct
 typedef struct
 {
     token current_token;
+    FILE *file;
+    int paren_depth;
     int line_count;
+    int dedent_count;
+    int *indent_stack;
+    bool at_line_start;
 } scanner;
 
+/**
+ * @brief Inicializuje scanner.
+ * @param sc Ukazatel na scanner.
+ */
+void scanner_init(scanner *sc);
+
+/**
+ * @brief Uvolní paměť alokovanou pro scanner.
+ * @param sc Ukazatel na scanner.
+ */
+void scanner_destroy(scanner *sc);
+
+/**
+ * @brief Funkce vracející následující token ze souboru.
+ * @param sc Ukazatel na scanner.
+ * @param tok Ukazatel na token, do kterého se uloží následující token.
+ * @return 0 při úspěchu, jinak chybový kód.
+ */
 int get_next_token(scanner *sc, token *tok);
+
+/**
+ * @brief Funkce pro kontrolu, zda je identifikátor klíčovým slovem.
+ * @param id Identifikátor.
+ * @param type Ukazatel na typ tokenu, do kterého se uloží typ klíčového slova.
+ * @return true, pokud je identifikátor klíčovým slovem, jinak false.
+ */
+bool is_keyword(const char *id, token_type *type);
+
 #endif
