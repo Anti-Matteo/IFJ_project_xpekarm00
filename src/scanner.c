@@ -186,7 +186,7 @@ int get_next_token(scanner *sc, token *tok)
                 if (c == '_')
                 {
                     int peek = fgetc(file);
-                    if (!isnumber(peek))
+                    if (!isnumber(peek) && peek != '_')
                     {
                         dstr_free(&str_buffer);
                         return EXIT_FAILURE;
@@ -258,7 +258,7 @@ int get_next_token(scanner *sc, token *tok)
                 if (c == '_')
                 {
                     int peek = fgetc(file);
-                    if (!isnumber(peek))
+                    if (!isnumber(peek) && peek != '_')
                     {
                         dstr_free(&str_buffer);
                         return EXIT_FAILURE;
@@ -344,7 +344,7 @@ int get_next_token(scanner *sc, token *tok)
                 if (c == '_')
                 {
                     int peek = fgetc(file);
-                    if (!isnumber(peek))
+                    if (!isnumber(peek) && peek != '_')
                     {
                         dstr_free(&str_buffer);
                         return EXIT_FAILURE;
