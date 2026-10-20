@@ -10,10 +10,15 @@
 #include "scanner.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+
+#define DSTR_INIT_CAP 16
 
 typedef enum
 {
     SCAN_START,
+    SCAN_ID,
 } scanner_state;
 
 int get_next_token(scanner *sc, token *tok)
@@ -23,14 +28,14 @@ int get_next_token(scanner *sc, token *tok)
     if (sc->at_line_start)
     {
         sc->at_line_start = false;
-        char c = fgetc(file);
+        int c = fgetc(file);
 
         if (c == EOF)
         {
             tok->type = TOK_EOF;
             return EXIT_SUCCESS;
         }
-        else if (c != '/' || c != ' ' || c != '\t' || c != '\n' || c != '\r' || c != '\v' || c != '\f')
+        else if (c != '\t')
         {
             // todo add error handling codes
             return EXIT_FAILURE;
@@ -38,6 +43,74 @@ int get_next_token(scanner *sc, token *tok)
         else
         {
             ungetc(c, file);
+        }
+    }
+    scanner_state state = SCAN_START;
+    int c;
+
+    dstring str_buffer;
+    if (!dstr_init(&str_buffer))
+    {
+        return EXIT_FAILURE;
+    }
+
+    while (true)
+    {
+        c = fgetc(file);
+        switch (state)
+        {
+        case SCAN_START:
+            if (isalpha(c) || c == '_')
+            {
+                int peek = fgetc(file);
+                if (c == '_' && (!isalnum(peek) && peek != '_'))
+                {
+                    dstr_free(&str_buffer);
+                    return EXIT_FAILURE;
+                }
+                ungetc(peek, file);
+
+                state = SCAN_ID;
+                if (!dstr_push(&str_buffer, c))
+                {
+                    dstr_free(&str_buffer);
+                    return EXIT_FAILURE;
+                }
+            }
+            else if (c == EOF)
+            {
+                tok->type = TOK_EOF;
+                return EXIT_SUCCESS;
+            }
+            break;
+        case SCAN_ID:
+            if (isalnum(c) || c == '_')
+            {
+                if (!dstr_push(&str_buffer, c))
+                {
+                    dstr_free(&str_buffer);
+                    return EXIT_FAILURE;
+                }
+            }
+            else
+            {
+                ungetc(c, file);
+                token_type type;
+                if (is_keyword(str_buffer.data, &type))
+                {
+                    tok->type = type;
+                }
+                else
+                {
+                    tok->type = TOK_ID;
+                    tok->value.id_value = dstr_take(&str_buffer);
+                }
+                dstr_free(&str_buffer);
+                return EXIT_SUCCESS;
+            }
+            break;
+        default:
+            break;
         }
     }
 }
@@ -158,4 +231,54 @@ bool is_keyword(const char *id, token_type *type)
     }
 
     return false;
+}
+
+bool dstr_init(dstring *s)
+{
+    s->data = malloc(DSTR_INIT_CAP);
+    if (s->data == NULL)
+    {
+        s->len = 0;
+        s->cap = 0;
+        return false;
+    }
+    s->data[0] = '\0';
+    s->len = 0;
+    s->cap = DSTR_INIT_CAP;
+    return true;
+}
+
+void dstr_free(dstring *s)
+{
+    free(s->data);
+    s->data = NULL;
+    s->len = 0;
+    s->cap = 0;
+}
+
+bool dstr_push(dstring *s, char c)
+{
+    if (s->len + 1 >= s->cap) // +1 pro '\0'
+    {
+        char *tmp = realloc(s->data, s->cap * 2);
+        if (tmp == NULL)
+        {
+            return false; // původní buffer zůstává platný
+        }
+        s->data = tmp;
+        s->cap = s->cap * 2;
+    }
+    s->data[s->len] = c;
+    s->data[s->len + 1] = '\0';
+    s->len++;
+    return true;
+}
+
+char *dstr_take(dstring *s)
+{
+    char *result = s->data;
+    s->data = NULL;
+    s->len = 0;
+    s->cap = 0;
+    return result;
 }

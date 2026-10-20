@@ -100,6 +100,16 @@ typedef struct
 } scanner;
 
 /**
+ * @brief Struktura pro dynamický řetězec.
+ */
+typedef struct
+{
+    char *data; /* vždy zakončeno '\0' (po úspěšném init) */
+    size_t len; /* počet znaků bez '\0' */
+    size_t cap; /* alokovaná velikost včetně místa pro '\0' */
+} dstring;
+
+/**
  * @brief Inicializuje scanner.
  * @param sc Ukazatel na scanner.
  */
@@ -126,5 +136,26 @@ int get_next_token(scanner *sc, token *tok);
  * @return true, pokud je identifikátor klíčovým slovem, jinak false.
  */
 bool is_keyword(const char *id, token_type *type);
+
+/**
+ * @brief Inicializuje prázdný řetězec.
+ * @return true při úspěchu, false při selhání alokace (volající hlásí chybu 99).
+ */
+bool dstr_init(dstring *s);
+
+/** @brief Uvolní paměť a vynuluje strukturu. Bezpečné volat opakovaně. */
+void dstr_free(dstring *s);
+
+/**
+ * @brief Připojí jeden znak.
+ * @return true při úspěchu, false při selhání alokace (řetězec zůstane nezměněn).
+ */
+bool dstr_push(dstring *s, char c);
+
+/**
+ * @brief Předá vlastnictví bufferu volajícímu a řetězec znovu inicializuje.
+ * @return alokovaný řetězec (volající ho uvolní pomocí free), nebo NULL při chybě.
+ */
+char *dstr_take(dstring *s);
 
 #endif
