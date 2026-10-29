@@ -5,8 +5,8 @@ CFLAGS = -std=c11 -Wall -Wextra -g
 TARGET = ifj_projekt
 
 # subory v aktualnom priecinku
-SRCS = $(wildcard *.c)
-HEADERS = $(wildcard *.h)
+SRCS = $(wildcard src/*.c)
+HEADERS = $(wildcard src/*.h)
 
 # odvodi nazvy .o suborov
 OBJS = $(SRCS:.c=.o)
@@ -22,7 +22,7 @@ $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $(TARGET) $(OBJS)
 
 # preklad .c suborov na .o soubor
-%.o: %.c $(HEADERS)
+src/%.o: src/%.c $(HEADERS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 check:
@@ -34,7 +34,7 @@ format:
 	clang-format -i $(SRCS) $(HEADERS)
 
 clean:
-	rm -f $(OBJS) $(TARGET)
+	rm -f src/*.o $(OBJS) $(TARGET)
 
 help:
 	@echo "=== Dostupne prikazy: ==="
