@@ -1,0 +1,16 @@
+# --- finalny subor
+ifj_projekt
+
+# --- objektove subory
+src/*.o
+*.o
+
+# --- editory
+.vscode/
+.idea/
+*.swp
+*~
+
+# --- systemove subory
+.DS_Store
+Thumbs.db
