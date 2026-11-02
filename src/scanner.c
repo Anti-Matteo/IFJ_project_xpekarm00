@@ -22,6 +22,7 @@ typedef enum
     SCAN_INT,
     SCAN_DOUBLE,
     SCAN_EXPONENT,
+    SCAN_STRING,
 } scanner_state;
 
 int get_next_token(scanner *sc, token *tok)
@@ -50,6 +51,7 @@ int get_next_token(scanner *sc, token *tok)
     }
     scanner_state state = SCAN_START;
     int c;
+    bool line_string = true;
 
     dstring str_buffer;
     if (!dstr_init(&str_buffer))
@@ -109,8 +111,10 @@ int get_next_token(scanner *sc, token *tok)
                 int peek = fgetc(file);
                 if (!isnumber(peek))
                 {
+                    tok->type = TOK_PERIOD;
                     dstr_free(&str_buffer);
-                    return EXIT_FAILURE;
+                    ungetc(peek, file);
+                    return EXIT_SUCCESS;
                 }
                 else
                 {
@@ -133,6 +137,11 @@ int get_next_token(scanner *sc, token *tok)
                 tok->type = TOK_MINUS;
                 return EXIT_SUCCESS;
             }
+            else if (c == '*')
+            {
+                tok->type = TOK_STAR;
+                return EXIT_SUCCESS;
+            }
             else if (c == EOF)
             {
                 tok->type = TOK_EOF;
@@ -140,15 +149,127 @@ int get_next_token(scanner *sc, token *tok)
             }
             else if (c == '=')
             {
+                int peek = fgetc(file);
+                if (peek == '=')
+                {
+                    tok->type = TOK_EQ;
+                    return EXIT_SUCCESS;
+                }
+                else
+                {
+                    ungetc(peek, file);
+                }
                 tok->type = TOK_ASSIGN;
+                return EXIT_SUCCESS;
+            }
+            else if (c == '>')
+            {
+                int peek = fgetc(file);
+                if (peek == '=')
+                {
+                    tok->type = TOK_GE;
+                    return EXIT_SUCCESS;
+                }
+                else
+                {
+                    ungetc(peek, file);
+                }
+                tok->type = TOK_GE;
+                return EXIT_SUCCESS;
+            }
+            else if (c == '<')
+            {
+                int peek = fgetc(file);
+                if (peek == '=')
+                {
+                    tok->type = TOK_LE;
+                    return EXIT_SUCCESS;
+                }
+                else
+                {
+                    ungetc(peek, file);
+                }
+                tok->type = TOK_LE;
                 return EXIT_SUCCESS;
             }
             else if (c == '\n')
             {
                 tok->type = TOK_NEWLINE;
-                sc->line_count++;
                 return EXIT_SUCCESS;
             }
+            else if (c == '"')
+            {
+                state = SCAN_STRING;
+
+                int peek = fgetc(file);
+                if (peek == '"')
+                {
+                    peek = fgetc(file);
+                    if (peek != '"')
+                    {
+                        tok->type = TOK_STRING;
+                        tok->value.string_value = dstr_take(&str_buffer);
+                        tok->line = sc->line_count;
+                        dstr_free(&str_buffer);
+                        ungetc(peek, file);
+                        return EXIT_SUCCESS;
+                    }
+                    line_string = false;
+                }
+                else
+                {
+                    ungetc(peek, file);
+                }
+            }
+            else if (c == '(')
+            {
+                tok->type = TOK_LPAR;
+                return EXIT_SUCCESS;
+            }
+            else if (c == ')')
+            {
+                tok->type = TOK_RPAR;
+                return EXIT_SUCCESS;
+            }
+            else if (c == ',')
+            {
+                tok->type = TOK_COMMA;
+                return EXIT_SUCCESS;
+            }
+            else if (c == ';')
+            {
+                tok->type = TOK_SEMI;
+                return EXIT_SUCCESS;
+            }
+            else if (c == ':')
+            {
+                tok->type = TOK_COLON;
+                return EXIT_SUCCESS;
+            }
+            else if (c == '/')
+            {
+                int peek = fgetc(file);
+                if (peek == '/')
+                {
+                    while (c != '\n' && c != EOF)
+                    {
+                        c = fgetc(file);
+                    }
+                    ungetc(c, file);
+                }
+                else
+                {
+                    ungetc(peek, file);
+                    tok->type = TOK_SLASH;
+                    return EXIT_SUCCESS;
+                }
+            }
+            else if (c == '@')
+            {
+                tok->type = TOK_AT;
+                return EXIT_SUCCESS;
+            }
+
             break;
 
         case SCAN_ID:
@@ -345,6 +466,104 @@ int get_next_token(scanner *sc, token *tok)
                 dstr_free(&str_buffer);
                 return EXIT_FAILURE;
             }
+            break;
+
+        case SCAN_STRING:
+            if (c == '"')
+            {
+                if (line_string)
+                {
+                    tok->type = TOK_STRING;
+                    tok->value.string_value = dstr_take(&str_buffer);
+                    dstr_free(&str_buffer);
+                    tok->line = sc->line_count;
+                    return EXIT_SUCCESS;
+                }
+                else
+                {
+                    int peek = fgetc(file);
+                    if (peek == '"')
+                    {
+                        peek = fgetc(file);
+                        if (peek == '"')
+                        {
+                            tok->type = TOK_STRING;
+                            tok->value.string_value = dstr_take(&str_buffer);
+                            dstr_free(&str_buffer);
+                            tok->line = sc->line_count;
+                            return EXIT_SUCCESS;
+                        }
+                        else
+                        {
+                            dstr_free(&str_buffer);
+                            tok->line = sc->line_count;
+
+                            return EXIT_FAILURE;
+                        }
+                    }
+                    else
+                    {
+                        dstr_free(&str_buffer);
+                        tok->line = sc->line_count;
+
+                        return EXIT_FAILURE;
+                    }
+                }
+            }
+
+            if (c == '\n')
+            {
+                if (!line_string)
+                {
+                    sc->line_count++;
+                }
+                else
+                {
+                    dstr_free(&str_buffer);
+                    tok->line = sc->line_count;
+                    return EXIT_FAILURE;
+                }
+            }
+
+            if (c == EOF)
+            {
+                dstr_free(&str_buffer);
+                tok->line = sc->line_count;
+                return EXIT_FAILURE;
+            }
+
+            if (c == '\\' && line_string)
+            {
+                int peek = fgetc(file);
+                if (peek == 'n')
+                {
+                    c = '\n';
+                }
+                else if (peek == 't')
+                {
+                    c = '\t';
+                }
+                else if (peek == '"')
+                {
+                    c = '"';
+                }
+                else if (peek == '\\')
+                {
+                    c = '\\';
+                }
+                else
+                {
+                    dstr_free(&str_buffer);
+                    return EXIT_FAILURE;
+                }
+            }
+
+            if (!dstr_push(&str_buffer, c))
+            {
+                dstr_free(&str_buffer);
+                return EXIT_FAILURE;
+            }
+
             break;
 
         default:

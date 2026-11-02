@@ -40,7 +40,7 @@ typedef enum
     TOK_COLON,
     TOK_SEMI,
     TOK_PERIOD,
-    TOK_MAIN,
+    TOK_AT,
     TOK_KW_DEF,
     TOK_KW_DO,
     TOK_KW_DOUBLE,
