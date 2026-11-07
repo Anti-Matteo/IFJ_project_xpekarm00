@@ -35,6 +35,8 @@ typedef enum
     TOK_NEQ,
     TOK_LE,
     TOK_GE,
+    TOK_LT,
+    TOK_GT,
     TOK_COMMA,
     TOK_ASSIGN,
     TOK_COLON,
