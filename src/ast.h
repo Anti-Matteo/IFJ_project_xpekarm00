@@ -1,0 +1,179 @@
+/**
+ * @file ast.h
+ * @brief Hlavičkový soubor pro abstraktní syntaktický strom (AST)
+ *
+ * Projekt: Implementace překladače imperativního jazyka IFJ26
+ * Varianta: TRP-izp
+ * Autor: Matouš Pekař [xpekarm00]
+ */
+
+#ifndef AST_H
+#define AST_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+
+/** 
+ * @brief Druh uzlu AST
+ *
+ * Určuje, co uzel představuje a která větev unie v uzlu je platná.
+ * Odkazy v komentářích míří do specifikace IFJ26.
+ */
+typedef enum {
+  /* --- Nejvyšší úroveň --- */
+  AST_PROGRAM,     /**< kořen: seznam definic nejvyšší úrovně (2) */
+  AST_FUNC_DEF,    /**< definice funkce (2.3, 5.10) */
+  AST_PARAM,       /**< formální parametr: jméno + typ (2.3) */
+  AST_TYPE_ALIAS,  /**< alias typu `type X = ...` (5.5) */
+  AST_CASE_CLASS,  /**< datová třída `case class` (5.5) */
+  AST_EXTENSION,   /**< blok rozšiřujících metod `extension` (5.9) */
+
+  /* --- Příkazy --- */
+  AST_BLOCK,       /**< blok příkazů (2.1) */
+  AST_VAL_DEF,     /**< definice nemodifikovatelné proměnné (2.2) */
+  AST_VAR_DEF,     /**< definice modifikovatelné proměnné (2.2) */
+  AST_ASSIGN,      /**< přiřazení (2.2) */
+  AST_RETURN,      /**< návrat z funkce, hodnota nepovinná (2.3) */
+  AST_WHILE,       /**< cyklus while (2.5) */
+  AST_FOR,         /**< cyklus for s generátorem a strážemi (5.3) */
+  AST_EXPR_STMT,   /**< výraz stojící jako příkaz (2.1) */
+
+  /* --- Výrazy --- */
+  AST_INT_LIT,     /**< celočíselný literál (1.1) */
+  AST_DOUBLE_LIT,  /**< desetinný literál (1.1) */
+  AST_STR_LIT,     /**< řetězcový literál (1.1) */
+  AST_BOOL_LIT,    /**< true / false (5.2) */
+  AST_UNIT_LIT,    /**< literál () (1.1) */
+  AST_ID,          /**< použití identifikátoru (3) */
+  AST_BINOP,       /**< binární operace (3, 5.2, 5.8) */
+  AST_UNOP,        /**< unární operace -, +, ! (3, 5.2) */
+  AST_IF,          /**< if jako příkaz i výraz (2.4, 5.2, 5.3) */
+  AST_CALL,        /**< volání: volaný výraz + seznamy argumentů (2.3, 5.10) */
+  AST_MEMBER,      /**< přístup ke členu `vyraz.id` (5.4, 5.5, 5.8, 5.9) */
+  AST_RANGE,       /**< rozsah `to` / `until` / `by` (5.3) */
+  AST_LIST_LIT,    /**< seznam `List(...)` (5.8) */
+  AST_LAMBDA,      /**< anonymní funkce (5.7) */
+  AST_MATCH,       /**< výraz match (5.5) */
+  AST_CASE,        /**< jedna větev case: vzor, stráž, tělo (5.5) */
+  AST_INTERP_STR,  /**< interpolovaný řetězec s"..." (5.6) */
+
+  /* --- Vzory uvnitř case (5.5) --- */
+  AST_PAT_LIT,      /**< literál */
+  AST_PAT_TYPED,    /**< `id: typ` */
+  AST_PAT_CTOR,     /**< konstruktor datové třídy `Point(a, b)` */
+  AST_PAT_WILDCARD, /**< zástupný vzor `_` */
+
+  /* --- Typy --- */
+  AST_TYPE_NAMED,  /**< Int, Double, String, Boolean, Unit nebo jméno (1.3, 5.5) */
+  AST_TYPE_FUNC,   /**< funkční typ `(T1, T2) => R` (5.7) */
+  AST_TYPE_UNION,  /**< sjednocení `T1 | T2` (5.5) */
+  AST_TYPE_LIST    /**< `List[T]` (5.8) */
+} ast_kind_t;
+
+/** 
+ * @brief Binární operátory (uzel AST_BINOP)
+ *
+ * Operátor + slouží pro sčítání i konkatenaci řetězců,
+ * rozliší je až sémantická analýza podle typů operandů (3).
+ */
+typedef enum {
+  AST_OP_ADD,    /**< + (3) */
+  AST_OP_SUB,    /**< - (3) */
+  AST_OP_MUL,    /**< * (3) */
+  AST_OP_DIV,    /**< / (3) */
+  AST_OP_LT,     /**< < (3) */
+  AST_OP_LE,     /**< <= (3) */
+  AST_OP_GT,     /**< > (3) */
+  AST_OP_GE,     /**< >= (3) */
+  AST_OP_EQ,     /**< == (3) */
+  AST_OP_NEQ,    /**< != (3) */
+  AST_OP_AND,    /**< && (5.2) */
+  AST_OP_OR,     /**< || (5.2) */
+  AST_OP_CONCAT  /**< ++ konkatenace seznamů (5.8) */
+} ast_binop_t;
+ 
+/**
+ * @brief Unární operátory (uzel AST_UNOP)
+ */
+typedef enum {
+  AST_UOP_NEG,   /**< unární - (3) */
+  AST_UOP_PLUS,  /**< unární + (3) */
+  AST_UOP_NOT    /**< ! (5.2) */
+} ast_unop_t;
+
+/**
+ * @brief Vestavěné typy jazyka IFJ26 (větev type_named uzlu AST_TYPE_NAMED)
+ *
+ * AST_BUILTIN_NONE znamená uživatelský typ (alias nebo datová třída),
+ * jehož jméno je uloženo v položce name.
+ */
+typedef enum {
+  AST_BUILTIN_NONE,    /**< uživatelský typ, viz name (5.5) */
+  AST_BUILTIN_INT,     /**< Int (1.3) */
+  AST_BUILTIN_DOUBLE,  /**< Double (1.3) */
+  AST_BUILTIN_STRING,  /**< String (1.3) */
+  AST_BUILTIN_BOOLEAN, /**< Boolean (1.3, 5.2) */
+  AST_BUILTIN_UNIT     /**< Unit (1.3) */
+} ast_builtin_t;
+
+struct ast_node;
+
+typedef struct {
+  size_t capacity;
+  size_t node_count;
+  struct ast_node ** items;
+} ast_node_array_t;
+
+struct ast_node {
+  ast_kind_t kind;
+  int column;
+  int row;
+  struct ast_node * data_type;
+
+  union {
+    struct {
+      struct ast_node * operand;
+      ast_unop_t unop_kind;
+    } unop;
+
+    struct {
+      struct ast_node * left_operand;
+      struct ast_node * right_operand;
+      ast_binop_t binop_operator;
+    } binop;
+    
+    struct {
+      ast_node_array_t statements;
+    } block;
+
+    struct {
+      int64_t int_num;
+    } lit_int;
+
+    struct {
+    ast_builtin_t builtin;
+    char *name;
+  } type_named;
+  };
+};
+
+typedef struct ast_node ast_node_t;
+
+/**
+ * @brief Sdílené typové uzly pro vestavěné typy
+ *
+ * Existují v programu právě jednou (definice v ast.c). Ostatní moduly
+ * na ně pouze ukazují, typicky z položky data_type. Vestavěné typy
+ * lze proto porovnávat porovnáním ukazatelů, např.
+ * node->data_type == &ast_type_int.
+ *
+ * Nejsou alokované dynamicky, a proto se NIKDY nesmí uvolnit.
+ */
+extern ast_node_t ast_type_int;
+extern ast_node_t ast_type_double;
+extern ast_node_t ast_type_string;
+extern ast_node_t ast_type_boolean;
+extern ast_node_t ast_type_unit;
+
+#endif // AST_H
