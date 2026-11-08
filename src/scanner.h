@@ -42,7 +42,7 @@ typedef enum
     TOK_COLON,
     TOK_SEMI,
     TOK_PERIOD,
-    TOK_AT,
+    TOK_MAIN,
     TOK_KW_DEF,
     TOK_KW_DO,
     TOK_KW_DOUBLE,
@@ -115,7 +115,7 @@ typedef struct
  * @brief Inicializuje scanner.
  * @param sc Ukazatel na scanner.
  */
-void scanner_init(scanner *sc);
+void scanner_init(scanner *sc, FILE *file);
 
 /**
  * @brief Uvolní paměť alokovanou pro scanner.
