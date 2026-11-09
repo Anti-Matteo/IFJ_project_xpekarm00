@@ -97,9 +97,24 @@ typedef struct
     int paren_depth;
     int line_count;
     int dedent_count;
-    int *indent_stack;
     bool at_line_start;
+    int *indent_stack;
+    int indent_top;
+    int indent_cap;
+    nl_mode nl_mode;
+    bool seen_newline;
+    bool seen_newline_in_parens;
 } scanner;
+
+/**
+ * @brief Flag přístupu k novému řádku nastavovaný parserem.
+ */
+typedef enum
+{
+    NL_MAY,
+    NL_MUST,
+    NL_MUST_NOT
+} nl_mode;
 
 /**
  * @brief Struktura pro dynamický řetězec.
@@ -122,6 +137,13 @@ void scanner_init(scanner *sc, FILE *file);
  * @param sc Ukazatel na scanner.
  */
 void scanner_destroy(scanner *sc);
+
+/**
+ * @brief Nastaví režim nového řádku.
+ * @param sc Ukazatel na scanner.
+ * @param mode Režim nového řádku.
+ */
+void scanner_set_nl_mode(scanner *sc, nl_mode mode);
 
 /**
  * @brief Funkce vracející následující token ze souboru.

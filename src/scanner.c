@@ -15,6 +15,7 @@
 #include <ctype.h>
 
 #define DSTR_INIT_CAP 16
+#define INDENT_STACK_INIT_CAP 16
 
 typedef enum
 {
@@ -27,14 +28,29 @@ typedef enum
     SCAN_MAIN,
 } scanner_state;
 
+void scanner_set_nl_mode(scanner *sc, nl_mode nl_mode)
+{
+    sc->nl_mode = nl_mode;
+}
+
 void scanner_init(scanner *sc, FILE *file)
 {
     sc->file = file;
     sc->paren_depth = 0;
     sc->line_count = 0;
     sc->dedent_count = 0;
-    sc->indent_stack = NULL;
     sc->at_line_start = true;
+    sc->indent_cap = INDENT_STACK_INIT_CAP;
+
+    sc->indent_stack = malloc(sc->indent_cap * sizeof(int));
+    if (sc->indent_stack != NULL)
+    {
+        sc->indent_stack[0] = 0;
+    }
+    sc->indent_top = 0;
+    sc->nl_mode = NL_MAY;
+    sc->seen_newline = false;
+    sc->seen_newline_in_parens = false;
 }
 
 void scanner_destroy(scanner *sc)
@@ -45,10 +61,81 @@ void scanner_destroy(scanner *sc)
     sc->dedent_count = 0;
     free(sc->indent_stack);
     sc->indent_stack = NULL;
+    sc->indent_top = 0;
+    sc->indent_cap = 0;
+    sc->seen_newline = false;
+    sc->seen_newline_in_parens = false;
+}
+
+static bool indent_push(scanner *sc, int indent)
+{
+    if (sc->indent_top + 1 >= sc->indent_cap)
+    {
+        int new_cap = sc->indent_cap * 2;
+        int *tmp = realloc(sc->indent_stack, new_cap * sizeof(int));
+        if (tmp == NULL)
+        {
+            return false;
+        }
+        sc->indent_stack = tmp;
+        sc->indent_cap = new_cap;
+    }
+
+    sc->indent_top++;
+    sc->indent_stack[sc->indent_top] = indent;
+}
+
+static int check_token(scanner *sc, token *tok)
+{
+    if (tok->type == TOK_LPAR)
+    {
+        sc->paren_depth++;
+        sc->seen_newline_in_parens = false;
+    }
+    else if (tok->type == TOK_RPAR)
+    {
+        if (sc->paren_depth > 0)
+        {
+            sc->paren_depth--;
+        }
+    }
+    else if (sc->paren_depth > 0)
+    {
+        sc->seen_newline_in_parens = false;
+    }
+
+    if (sc->nl_mode == NL_MUST_NOT && sc->seen_newline)
+    {
+        return ERR_SYNTAX;
+    }
+
+    if (sc->nl_mode == NL_MUST && !sc->seen_newline)
+    {
+        if (tok->type != TOK_SEMI && tok->type != TOK_DEDENT && tok->type != TOK_EOF)
+        {
+            return ERR_SYNTAX;
+        }
+    }
+
+    sc->seen_newline = false;
+    return ERR_OK;
 }
 
 int get_next_token(scanner *sc, token *tok)
 {
+    if (sc->indent_stack == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
+    if (sc->dedent_count > 0)
+    {
+        sc->dedent_count--;
+        tok->type = TOK_DEDENT;
+        tok->line = sc->line_count + 1;
+        return finalize_token(sc, tok);
+    }
+
     FILE *file = sc->file;
 
     scanner_state state = SCAN_START;
