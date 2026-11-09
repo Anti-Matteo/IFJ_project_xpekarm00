@@ -122,7 +122,7 @@ struct ast_node;
 typedef struct {
   size_t capacity;
   size_t node_count;
-  struct ast_node ** items;
+  struct ast_node ** data_items;
 } ast_node_array_t;
 
 struct ast_node {
@@ -152,9 +152,9 @@ struct ast_node {
     } lit_int;
 
     struct {
-    ast_builtin_t builtin;
-    char *name;
-  } type_named;
+      ast_builtin_t builtin;
+      char *name;
+    } type_named;
   };
 };
 
@@ -163,12 +163,15 @@ typedef struct ast_node ast_node_t;
 /**
  * @brief Sdílené typové uzly pro vestavěné typy
  *
- * Existují v programu právě jednou (definice v ast.c). Ostatní moduly
+ * Existují v programu právě jednou. Ostatní moduly
  * na ně pouze ukazují, typicky z položky data_type. Vestavěné typy
  * lze proto porovnávat porovnáním ukazatelů, např.
  * node->data_type == &ast_type_int.
  *
  * Nejsou alokované dynamicky, a proto se NIKDY nesmí uvolnit.
+ * Proto se také nesmí vložit do žádného ast_node_array_t ani jako
+ * potomek jiného uzlu. Parser si pro typy zapsané ve zdrojovém kódu
+ * vždy vytváří vlastní uzly AST_TYPE_NAMED.
  */
 extern ast_node_t ast_type_int;
 extern ast_node_t ast_type_double;
@@ -176,4 +179,26 @@ extern ast_node_t ast_type_string;
 extern ast_node_t ast_type_boolean;
 extern ast_node_t ast_type_unit;
 
+/**
+ * @brief Inicializuje pole pro uzly v AST.
+ * @param node_array Existující pole uzlů
+ */
+void ast_node_array_init(ast_node_array_t* node_array);
+
+/**
+ * @brief Rekurzivně uvolní všechny uzly uvnitř v poli, včetně jejich podstromů,
+ * a poté samotné data_items. Pole nastaví do prázdného stavu. 
+ * @param node_array Existující pole uzlů
+ */
+void ast_node_array_free(ast_node_array_t* node_array);
+
+/**
+ * @brief Přidá nový uzel do pole a pokud je potřeba, tak i realokuje
+ * @param node_array Existující pole uzlů, do kterého přidáváme ukazatel na uzel
+ * @param node Ukazatel na uzel, který je přidáván
+ * @return Vrací bool hodnotu true při úspěšném přidání, naopak false pokud se nepodaří přidat
+ * nebo se nepovede realokování pole. Při chybné realokování se pole nezmění a uzel nebyl přidán, 
+ * proto ho volající musí uvolnit
+ */
+bool ast_node_array_add(ast_node_array_t* node_array, ast_node_t* node);
 #endif // AST_H
