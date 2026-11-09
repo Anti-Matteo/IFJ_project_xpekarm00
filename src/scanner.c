@@ -83,6 +83,7 @@ static bool indent_push(scanner *sc, int indent)
 
     sc->indent_top++;
     sc->indent_stack[sc->indent_top] = indent;
+    return true;
 }
 
 static int check_token(scanner *sc, token *tok)
@@ -133,7 +134,7 @@ int get_next_token(scanner *sc, token *tok)
         sc->dedent_count--;
         tok->type = TOK_DEDENT;
         tok->line = sc->line_count + 1;
-        return finalize_token(sc, tok);
+        return check_token(sc, tok);
     }
 
     FILE *file = sc->file;
@@ -322,11 +323,15 @@ int get_next_token(scanner *sc, token *tok)
             }
             else if (c == '\n')
             {
-                tok->type = TOK_NEWLINE;
                 sc->line_count++;
-                dstr_free(&str_buffer);
-
-                return ERR_OK;
+                if (sc->paren_depth > 0)
+                {
+                    sc->seen_newline_in_parens = true;
+                }
+                else
+                {
+                    sc->seen_newline = true;
+                }
             }
             else if (c == '"')
             {
@@ -392,17 +397,39 @@ int get_next_token(scanner *sc, token *tok)
                 int peek = fgetc(file);
                 if (peek == '/')
                 {
-                    while (c != '\n' && c != EOF)
+                    while (true)
                     {
                         c = fgetc(file);
+
+                        if (c == '\n')
+                        {
+                            sc->line_count++;
+
+                            if (sc->paren_depth > 0)
+                            {
+                                sc->seen_newline_in_parens = true;
+                            }
+                            else
+                            {
+                                sc->seen_newline = true;
+                            }
+
+                            sc->at_line_start = true;
+                            break;
+                        }
+                        else if (c == EOF)
+                        {
+                            break;
+                        }
                     }
-                    ungetc(c, file);
                 }
                 else if (peek == '*')
                 {
                     int previous = 0;
                     int nested_comm_count = 1;
                     tmp_line_count = sc->line_count;
+                    int start_line_count = sc->line_count;
+
                     while (true)
                     {
                         c = fgetc(file);
@@ -414,6 +441,14 @@ int get_next_token(scanner *sc, token *tok)
                         if (c == '\n')
                         {
                             tmp_line_count++;
+                            if (sc->paren_depth > 0)
+                            {
+                                sc->seen_newline_in_parens = true;
+                            }
+                            else
+                            {
+                                sc->seen_newline = true;
+                            }
                         }
                         if (c == '*' && previous == '/')
                         {
@@ -427,6 +462,34 @@ int get_next_token(scanner *sc, token *tok)
                             if (nested_comm_count == 0)
                             {
                                 sc->line_count = tmp_line_count;
+
+                                if (start_line_count < tmp_line_count)
+                                {
+                                    while (true)
+                                    {
+                                        c = fgetc(file);
+                                        if (c == '\n')
+                                        {
+                                            sc->line_count++;
+                                            sc->at_line_start = true;
+                                            break;
+                                        }
+                                        else if (c == EOF)
+                                        {
+                                            break;
+                                        }
+                                        else if (c == ' ' || c == '\t' || c == '\r')
+                                        {
+                                            continue;
+                                        }
+                                        else
+                                        {
+                                            dstr_free(&str_buffer);
+                                            return ERR_LEXICAL;
+                                        }
+                                    }
+                                }
+
                                 break;
                             }
                         }

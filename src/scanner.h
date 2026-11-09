@@ -88,6 +88,16 @@ typedef struct
 } token;
 
 /**
+ * @brief Flag přístupu k novému řádku nastavovaný parserem.
+ */
+typedef enum
+{
+    NL_MAY,
+    NL_MUST,
+    NL_MUST_NOT
+} nl_mode;
+
+/**
  * @brief Struktura pro scanner.
  */
 typedef struct
@@ -105,16 +115,6 @@ typedef struct
     bool seen_newline;
     bool seen_newline_in_parens;
 } scanner;
-
-/**
- * @brief Flag přístupu k novému řádku nastavovaný parserem.
- */
-typedef enum
-{
-    NL_MAY,
-    NL_MUST,
-    NL_MUST_NOT
-} nl_mode;
 
 /**
  * @brief Struktura pro dynamický řetězec.
