@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <string.h>
 
 /** 
  * @brief Druh uzlu AST
@@ -122,24 +123,24 @@ struct ast_node;
 typedef struct {
   size_t capacity;
   size_t node_count;
-  struct ast_node ** data_items;
+  struct ast_node** data_items;
 } ast_node_array_t;
 
 struct ast_node {
   ast_kind_t kind;
   int column;
   int row;
-  struct ast_node * data_type;
+  struct ast_node* data_type;
 
   union {
     struct {
-      struct ast_node * operand;
+      struct ast_node* operand;
       ast_unop_t unop_kind;
     } unop;
 
     struct {
-      struct ast_node * left_operand;
-      struct ast_node * right_operand;
+      struct ast_node* left_operand;
+      struct ast_node* right_operand;
       ast_binop_t binop_operator;
     } binop;
     
@@ -152,9 +153,57 @@ struct ast_node {
     } lit_int;
 
     struct {
+      double double_num;
+    } lit_double;
+    
+    struct {
+      bool bool_value;
+    } lit_bool;
+
+    //Řetězec vlastní uzel a uvolní se s ním
+    struct {
+      char* string_value;
+    } lit_string;
+
+    //Řetězec vlastní uzel a uvolní se s ním
+    struct {
+      char* name;
+    } type_id;
+
+    struct {
       ast_builtin_t builtin;
-      char *name;
+      char* name;
     } type_named;
+
+    struct {
+      struct ast_node* value;
+      struct ast_node* declared_type; //je NULL, když typ není ve zdrojovém kodu
+      struct ast_node* variable_name;
+    } shared_def;
+
+    struct {
+      struct ast_node* value;
+      struct ast_node* target;
+    } assign;
+
+    struct {
+      struct ast_node* value; //value je NULL při prázdném return
+    } ret_node;
+
+    struct {
+      struct ast_node* body;
+      struct ast_node* condition;
+    } while_loop;
+
+    struct {
+      struct ast_node* condition;
+      struct ast_node* then_branch;
+      struct ast_node* else_branch; // Null pokud else větev není
+    } if_condition;
+
+    struct {
+      struct ast_node* expression;
+    } expr_stmt;
   };
 };
 
