@@ -21,7 +21,6 @@ typedef enum
     TOK_INT,
     TOK_DOUBLE,
     TOK_STRING,
-    TOK_NEWLINE,
     TOK_EOF,
     TOK_INDENT,
     TOK_DEDENT,

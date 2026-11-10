@@ -226,6 +226,32 @@ static int skip_comment(scanner *sc, bool is_block)
                             {
                                 continue;
                             }
+                            else if (c == '/')
+                            {
+                                int peek = fgetc(file);
+                                if (peek == '/')
+                                {
+                                    int result = skip_comment(sc, false);
+                                    if (result != ERR_OK)
+                                    {
+                                        return result;
+                                    }
+                                    break;
+                                }
+                                else if (peek == '*')
+                                {
+                                    int result = skip_comment(sc, true);
+                                    if (result != ERR_OK)
+                                    {
+                                        return result;
+                                    }
+                                    break;
+                                }
+                                else
+                                {
+                                    return ERR_LEXICAL;
+                                }
+                            }
                             else
                             {
                                 return ERR_LEXICAL;
@@ -291,6 +317,39 @@ int get_next_token(scanner *sc, token *tok)
                 {
                     continue;
                 }
+                else if (c == '/')
+                {
+                    int peek = fgetc(file);
+                    if (peek == '/')
+                    {
+                        skip_comment(sc, false);
+                        spaces = 0;
+                        has_tab = false;
+                        continue;
+                    }
+                    else if (peek == '*')
+                    {
+                        int start_lc = sc->line_count;
+                        int result = skip_comment(sc, true);
+                        if (result != ERR_OK)
+                        {
+                            dstr_free(&str_buffer);
+                            return result;
+                        }
+
+                        if (sc->line_count > start_lc)
+                        {
+                            spaces = 0;
+                            has_tab = false;
+                        }
+                        continue;
+                    }
+                    else
+                    {
+                        ungetc(peek, file);
+                        break;
+                    }
+                }
                 else
                 {
                     break;
@@ -310,59 +369,6 @@ int get_next_token(scanner *sc, token *tok)
                     sc->seen_newline = true;
                 }
                 continue;
-            }
-
-            if (c == '/')
-            {
-                int peek = fgetc(file);
-                if (peek == '/')
-                {
-                    skip_comment(sc, false);
-                    continue;
-                }
-                else if (peek == '*')
-                {
-                    int start_lc = sc->line_count;
-                    int result = skip_comment(sc, true);
-                    if (result != ERR_OK)
-                    {
-                        dstr_free(&str_buffer);
-                        return ERR_LEXICAL;
-                    }
-
-                    if (sc->line_count == start_lc)
-                    {
-                        spaces++;
-
-                        while (true)
-                        {
-                            c = fgetc(file);
-                            if (c == ' ')
-                            {
-                                spaces++;
-                            }
-                            else if (c == '\t')
-                            {
-                                has_tab = true;
-                            }
-                            else if (c == '\r')
-                            {
-                                continue;
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
-
-                        ungetc(c, file);
-                    }
-                    continue;
-                }
-                else
-                {
-                    ungetc(peek, file);
-                }
             }
 
             if (c == EOF)
@@ -638,6 +644,7 @@ int get_next_token(scanner *sc, token *tok)
             else if (c == '"')
             {
                 state = SCAN_STRING;
+                tmp_line_count = sc->line_count;
 
                 int peek = fgetc(file);
                 if (peek == '"')
@@ -977,6 +984,16 @@ int get_next_token(scanner *sc, token *tok)
 
                         if (quotation_count == 3)
                         {
+                            while ((c = fgetc(file)) == '"')
+                            {
+                                if (!dstr_push(&str_buffer, '"'))
+                                {
+                                    dstr_free(&str_buffer);
+                                    return ERR_INTERNAL;
+                                }
+                            }
+                            ungetc(c, file);
+
                             tok->type = TOK_STRING;
                             tok->value.string_value = dstr_take(&str_buffer);
                             dstr_free(&str_buffer);
@@ -996,7 +1013,6 @@ int get_next_token(scanner *sc, token *tok)
                 else
                 {
                     dstr_free(&str_buffer);
-
                     return ERR_LEXICAL;
                 }
             }
