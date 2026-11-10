@@ -56,7 +56,6 @@ int main(void) {
 
   symtable_free(table);
 
-#ifdef SYMTABLE_HAS_REHASH
   /* Rehash: 100 klíčů do kapacity 8 vynutí růst pole, ukazatele musí zůstat
    * platné. */
   enum { RH_COUNT = 100 };
@@ -83,7 +82,6 @@ int main(void) {
   }
 
   symtable_free(big);
-#endif
 
   puts("test_symtable: OK");
   return 0;
