@@ -13,7 +13,6 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
-#include <string.h>
 
 /** 
  * @brief Druh uzlu AST
@@ -29,6 +28,9 @@ typedef enum {
   AST_TYPE_ALIAS,  /**< alias typu `type X = ...` (5.5) */
   AST_CASE_CLASS,  /**< datová třída `case class` (5.5) */
   AST_EXTENSION,   /**< blok rozšiřujících metod `extension` (5.9) */
+
+  AST_ARGS_PARAMS_ARRAY, /**< jeden seznam parametrů (u AST_FUNC_DEF) nebo argumentů (u AST_CALL);
+                              každý seznam v závorkách je jeden takový uzel (2.3, 5.10) */
 
   /* --- Příkazy --- */
   AST_BLOCK,       /**< blok příkazů (2.1) */
@@ -126,6 +128,9 @@ typedef struct {
   struct ast_node** data_items;
 } ast_node_array_t;
 
+
+ /**< jeden seznam parametrů (u AST_FUNC_DEF) nebo argumentů (u AST_CALL);
+      každý seznam v závorkách je jeden takový uzel (2.3, 5.10) */
 struct ast_node {
   ast_kind_t kind;
   int column;
@@ -168,7 +173,7 @@ struct ast_node {
     //Řetězec vlastní uzel a uvolní se s ním
     struct {
       char* name;
-    } type_id;
+    } id;
 
     struct {
       ast_builtin_t builtin;
@@ -177,7 +182,7 @@ struct ast_node {
 
     struct {
       struct ast_node* value;
-      struct ast_node* declared_type; //je NULL, když typ není ve zdrojovém kodu
+      struct ast_node* declared_type;
       struct ast_node* variable_name;
     } shared_def;
 
@@ -187,7 +192,7 @@ struct ast_node {
     } assign;
 
     struct {
-      struct ast_node* value; //value je NULL při prázdném return
+      struct ast_node* value;
     } ret_node;
 
     struct {
@@ -198,12 +203,38 @@ struct ast_node {
     struct {
       struct ast_node* condition;
       struct ast_node* then_branch;
-      struct ast_node* else_branch; // Null pokud else větev není
+      struct ast_node* else_branch;
     } if_condition;
 
     struct {
       struct ast_node* expression;
     } expr_stmt;
+
+    struct {
+      ast_node_array_t list_array;
+    } params_args_array;
+
+    struct {
+      ast_node_array_t body;
+    } program;
+
+    struct {
+      struct ast_node* declared_type;
+      struct ast_node* variable_name;
+    } param;
+
+    struct {
+      struct ast_node* func_name;
+      ast_node_array_t params_array;
+      struct ast_node* return_type;
+      bool is_main;
+      struct ast_node* body;
+    } func_def;
+
+    struct {
+      ast_node_array_t args_array;
+      struct ast_node* called_expression;
+    } call;
   };
 };
 
