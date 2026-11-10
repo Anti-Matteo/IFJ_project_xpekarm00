@@ -86,6 +86,12 @@ static bool indent_push(scanner *sc, int indent)
     return true;
 }
 
+/**
+ * @brief Zkontroluje token a aktualizuje stav scanneru.
+ * @param sc Ukazatel na scanner.
+ * @param tok Ukazatel na token.
+ * @return ERR_OK při úspěchu, jinak chybový kód.
+ */
 static int check_token(scanner *sc, token *tok)
 {
     if (tok->type == TOK_LPAR)
@@ -122,6 +128,119 @@ static int check_token(scanner *sc, token *tok)
     return ERR_OK;
 }
 
+/**
+ * @brief Přeskočí komentář ve vstupním souboru. Může měnit počet řádků a stav ve scanneru.
+ * @param sc Ukazatel na scanner.
+ * @param is_block True, pokud se jedná o blokový komentář, jinak false.
+ * @return ERR_OK při úspěchu, jinak chybový kód.
+ */
+static int skip_comment(scanner *sc, bool is_block)
+{
+    FILE *file = sc->file;
+    int c;
+
+    if (!is_block)
+    {
+        while (true)
+        {
+            c = fgetc(file);
+
+            if (c == '\n')
+            {
+                sc->line_count++;
+
+                if (sc->paren_depth > 0)
+                {
+                    sc->seen_newline_in_parens = true;
+                }
+                else
+                {
+                    sc->seen_newline = true;
+                }
+
+                sc->at_line_start = true;
+                break;
+            }
+            else if (c == EOF)
+            {
+                break;
+            }
+        }
+        return ERR_OK;
+    }
+    else
+    {
+        int previous = 0;
+        int nested_comm_count = 1;
+        int tmp_line_count = sc->line_count;
+        int start_line_count = sc->line_count;
+
+        while (true)
+        {
+            c = fgetc(file);
+            if (c == EOF)
+            {
+                return ERR_LEXICAL;
+            }
+            if (c == '\n')
+            {
+                tmp_line_count++;
+                if (sc->paren_depth > 0)
+                {
+                    sc->seen_newline_in_parens = true;
+                }
+                else
+                {
+                    sc->seen_newline = true;
+                }
+            }
+            if (c == '*' && previous == '/')
+            {
+                nested_comm_count++;
+                previous = 0;
+            }
+            if (previous == '*' && c == '/')
+            {
+                nested_comm_count--;
+                previous = 0;
+                if (nested_comm_count == 0)
+                {
+                    sc->line_count = tmp_line_count;
+
+                    if (start_line_count < tmp_line_count)
+                    {
+                        while (true)
+                        {
+                            c = fgetc(file);
+                            if (c == '\n')
+                            {
+                                sc->line_count++;
+                                sc->at_line_start = true;
+                                break;
+                            }
+                            else if (c == EOF)
+                            {
+                                break;
+                            }
+                            else if (c == ' ' || c == '\t' || c == '\r')
+                            {
+                                continue;
+                            }
+                            else
+                            {
+                                return ERR_LEXICAL;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            previous = c;
+        }
+        return ERR_OK;
+    }
+}
+
 int get_next_token(scanner *sc, token *tok)
 {
     if (sc->indent_stack == NULL)
@@ -153,6 +272,177 @@ int get_next_token(scanner *sc, token *tok)
 
     while (true)
     {
+        if (sc->at_line_start && state == SCAN_START)
+        {
+            int spaces = 0;
+            bool has_tab = false;
+            while (true)
+            {
+                c = fgetc(file);
+                if (c == ' ')
+                {
+                    spaces++;
+                }
+                else if (c == '\t')
+                {
+                    has_tab = true;
+                }
+                else if (c == '\r')
+                {
+                    continue;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (c == '\n')
+            {
+                sc->line_count++;
+                sc->at_line_start = true;
+                if (sc->paren_depth > 0)
+                {
+                    sc->seen_newline_in_parens = true;
+                }
+                else
+                {
+                    sc->seen_newline = true;
+                }
+                continue;
+            }
+
+            if (c == '/')
+            {
+                int peek = fgetc(file);
+                if (peek == '/')
+                {
+                    skip_comment(sc, false);
+                    continue;
+                }
+                else if (peek == '*')
+                {
+                    int start_lc = sc->line_count;
+                    int result = skip_comment(sc, true);
+                    if (result != ERR_OK)
+                    {
+                        dstr_free(&str_buffer);
+                        return ERR_LEXICAL;
+                    }
+
+                    if (sc->line_count == start_lc)
+                    {
+                        spaces++;
+
+                        while (true)
+                        {
+                            c = fgetc(file);
+                            if (c == ' ')
+                            {
+                                spaces++;
+                            }
+                            else if (c == '\t')
+                            {
+                                has_tab = true;
+                            }
+                            else if (c == '\r')
+                            {
+                                continue;
+                            }
+                            else
+                            {
+                                break;
+                            }
+                        }
+
+                        ungetc(c, file);
+                    }
+                    continue;
+                }
+                else
+                {
+                    ungetc(peek, file);
+                }
+            }
+
+            if (c == EOF)
+            {
+                dstr_free(&str_buffer);
+                if (sc->indent_top > 0)
+                {
+                    sc->dedent_count = sc->indent_top - 1;
+                    sc->indent_top = 0;
+                    tok->type = TOK_DEDENT;
+                    tok->line = sc->line_count + 1;
+                    return check_token(sc, tok);
+                }
+                else
+                {
+                    tok->type = TOK_EOF;
+                    tok->line = sc->line_count + 1;
+                    return check_token(sc, tok);
+                }
+            }
+
+            if (has_tab)
+            {
+                dstr_free(&str_buffer);
+                return ERR_LEXICAL;
+            }
+
+            sc->at_line_start = false;
+            ungetc(c, file);
+            int current_indent = sc->indent_stack[sc->indent_top];
+
+            if (sc->paren_depth > 0)
+            {
+                if (spaces <= current_indent && c != ')')
+                {
+                    dstr_free(&str_buffer);
+                    return ERR_LEXICAL;
+                }
+            }
+            else
+            {
+                if (spaces > current_indent)
+                {
+                    if (!indent_push(sc, spaces))
+                    {
+                        dstr_free(&str_buffer);
+                        return ERR_INTERNAL;
+                    }
+                    tok->type = TOK_INDENT;
+                    tok->line = sc->line_count + 1;
+                    dstr_free(&str_buffer);
+                    return check_token(sc, tok);
+                }
+                else if (spaces == current_indent)
+                {
+                    // pokračovat ve skenování
+                }
+                else
+                {
+                    while (sc->indent_top > 0 && spaces < sc->indent_stack[sc->indent_top])
+                    {
+                        sc->dedent_count++;
+                        sc->indent_top--;
+                    }
+
+                    if (spaces != sc->indent_stack[sc->indent_top])
+                    {
+                        dstr_free(&str_buffer);
+                        return ERR_LEXICAL;
+                    }
+
+                    tok->type = TOK_DEDENT;
+                    tok->line = sc->line_count + 1;
+                    sc->dedent_count--;
+                    dstr_free(&str_buffer);
+                    return check_token(sc, tok);
+                }
+            }
+        }
+
         c = fgetc(file);
         tok->line = sc->line_count + 1; // line_count je indexován od 0, ale řádky jsou číslovány od 1
 
@@ -208,7 +498,7 @@ int get_next_token(scanner *sc, token *tok)
                     tok->type = TOK_PERIOD;
                     dstr_free(&str_buffer);
                     ungetc(peek, file);
-                    return ERR_OK;
+                    return check_token(sc, tok);
                 }
                 else
                 {
@@ -226,28 +516,39 @@ int get_next_token(scanner *sc, token *tok)
                 tok->type = TOK_PLUS;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == '-')
             {
                 tok->type = TOK_MINUS;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == '*')
             {
                 tok->type = TOK_STAR;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == EOF)
             {
-                tok->type = TOK_EOF;
                 dstr_free(&str_buffer);
-
-                return ERR_OK;
+                if (sc->indent_top > 0)
+                {
+                    sc->dedent_count = sc->indent_top - 1;
+                    sc->indent_top = 0;
+                    tok->type = TOK_DEDENT;
+                    tok->line = sc->line_count + 1;
+                    return check_token(sc, tok);
+                }
+                else
+                {
+                    tok->type = TOK_EOF;
+                    tok->line = sc->line_count + 1;
+                    return check_token(sc, tok);
+                }
             }
             else if (c == '=')
             {
@@ -256,7 +557,7 @@ int get_next_token(scanner *sc, token *tok)
                 {
                     tok->type = TOK_EQ;
                     dstr_free(&str_buffer);
-                    return ERR_OK;
+                    return check_token(sc, tok);
                 }
                 else
                 {
@@ -265,7 +566,7 @@ int get_next_token(scanner *sc, token *tok)
                 tok->type = TOK_ASSIGN;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == '!')
             {
@@ -274,7 +575,7 @@ int get_next_token(scanner *sc, token *tok)
                 {
                     tok->type = TOK_NEQ;
                     dstr_free(&str_buffer);
-                    return ERR_OK;
+                    return check_token(sc, tok);
                 }
                 else
                 {
@@ -291,7 +592,7 @@ int get_next_token(scanner *sc, token *tok)
                     tok->type = TOK_GE;
                     dstr_free(&str_buffer);
 
-                    return ERR_OK;
+                    return check_token(sc, tok);
                 }
                 else
                 {
@@ -300,7 +601,7 @@ int get_next_token(scanner *sc, token *tok)
                 tok->type = TOK_GT;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == '<')
             {
@@ -310,7 +611,7 @@ int get_next_token(scanner *sc, token *tok)
                     tok->type = TOK_LE;
                     dstr_free(&str_buffer);
 
-                    return ERR_OK;
+                    return check_token(sc, tok);
                 }
                 else
                 {
@@ -319,11 +620,12 @@ int get_next_token(scanner *sc, token *tok)
                 tok->type = TOK_LT;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == '\n')
             {
                 sc->line_count++;
+                sc->at_line_start = true;
                 if (sc->paren_depth > 0)
                 {
                     sc->seen_newline_in_parens = true;
@@ -348,7 +650,7 @@ int get_next_token(scanner *sc, token *tok)
 
                         dstr_free(&str_buffer);
                         ungetc(peek, file);
-                        return ERR_OK;
+                        return check_token(sc, tok);
                     }
                     line_string = false;
                 }
@@ -362,147 +664,60 @@ int get_next_token(scanner *sc, token *tok)
                 tok->type = TOK_LPAR;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == ')')
             {
                 tok->type = TOK_RPAR;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == ',')
             {
                 tok->type = TOK_COMMA;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == ';')
             {
                 tok->type = TOK_SEMI;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == ':')
             {
                 tok->type = TOK_COLON;
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else if (c == '/')
             {
                 int peek = fgetc(file);
                 if (peek == '/')
                 {
-                    while (true)
-                    {
-                        c = fgetc(file);
-
-                        if (c == '\n')
-                        {
-                            sc->line_count++;
-
-                            if (sc->paren_depth > 0)
-                            {
-                                sc->seen_newline_in_parens = true;
-                            }
-                            else
-                            {
-                                sc->seen_newline = true;
-                            }
-
-                            sc->at_line_start = true;
-                            break;
-                        }
-                        else if (c == EOF)
-                        {
-                            break;
-                        }
-                    }
+                    skip_comment(sc, false);
+                    continue;
                 }
                 else if (peek == '*')
                 {
-                    int previous = 0;
-                    int nested_comm_count = 1;
-                    tmp_line_count = sc->line_count;
-                    int start_line_count = sc->line_count;
-
-                    while (true)
+                    int result = skip_comment(sc, true);
+                    if (result != ERR_OK)
                     {
-                        c = fgetc(file);
-                        if (c == EOF)
-                        {
-                            dstr_free(&str_buffer);
-                            return ERR_LEXICAL;
-                        }
-                        if (c == '\n')
-                        {
-                            tmp_line_count++;
-                            if (sc->paren_depth > 0)
-                            {
-                                sc->seen_newline_in_parens = true;
-                            }
-                            else
-                            {
-                                sc->seen_newline = true;
-                            }
-                        }
-                        if (c == '*' && previous == '/')
-                        {
-                            nested_comm_count++;
-                            previous = 0;
-                        }
-                        if (previous == '*' && c == '/')
-                        {
-                            nested_comm_count--;
-                            previous = 0;
-                            if (nested_comm_count == 0)
-                            {
-                                sc->line_count = tmp_line_count;
-
-                                if (start_line_count < tmp_line_count)
-                                {
-                                    while (true)
-                                    {
-                                        c = fgetc(file);
-                                        if (c == '\n')
-                                        {
-                                            sc->line_count++;
-                                            sc->at_line_start = true;
-                                            break;
-                                        }
-                                        else if (c == EOF)
-                                        {
-                                            break;
-                                        }
-                                        else if (c == ' ' || c == '\t' || c == '\r')
-                                        {
-                                            continue;
-                                        }
-                                        else
-                                        {
-                                            dstr_free(&str_buffer);
-                                            return ERR_LEXICAL;
-                                        }
-                                    }
-                                }
-
-                                break;
-                            }
-                        }
-                        previous = c;
+                        dstr_free(&str_buffer);
+                        return result;
                     }
+                    continue;
                 }
                 else
                 {
                     ungetc(peek, file);
                     tok->type = TOK_SLASH;
                     dstr_free(&str_buffer);
-
-                    return ERR_OK;
+                    return check_token(sc, tok);
                 }
             }
             else if (c == '@')
@@ -552,7 +767,7 @@ int get_next_token(scanner *sc, token *tok)
                 }
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             break;
 
@@ -624,7 +839,7 @@ int get_next_token(scanner *sc, token *tok)
                 tok->value.int_value = strtol(str_buffer.data, NULL, 10);
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             break;
 
@@ -687,7 +902,7 @@ int get_next_token(scanner *sc, token *tok)
                 tok->value.double_value = strtod(str_buffer.data, NULL);
                 dstr_free(&str_buffer);
 
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             break;
 
@@ -734,7 +949,7 @@ int get_next_token(scanner *sc, token *tok)
                     tok->value.string_value = dstr_take(&str_buffer);
                     dstr_free(&str_buffer);
 
-                    return ERR_OK;
+                    return check_token(sc, tok);
                 }
                 else
                 {
@@ -767,7 +982,7 @@ int get_next_token(scanner *sc, token *tok)
                             dstr_free(&str_buffer);
                             sc->line_count = tmp_line_count;
 
-                            return ERR_OK;
+                            return check_token(sc, tok);
                         }
                     }
                 }
@@ -847,7 +1062,7 @@ int get_next_token(scanner *sc, token *tok)
             {
                 tok->type = TOK_MAIN;
                 dstr_free(&str_buffer);
-                return ERR_OK;
+                return check_token(sc, tok);
             }
             else
             {
