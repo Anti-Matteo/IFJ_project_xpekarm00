@@ -122,20 +122,40 @@ typedef enum {
 
 struct ast_node;
 
+/**
+ * @brief Dynamické pole ukazatelů na uzly AST
+ *
+ * Pole vlastní uzly, které jsou v něm uložené: ast_node_array_free
+ * je rekurzivně uvolní včetně jejich podstromů.
+ * Prázdné pole má capacity == 0, node_count == 0 a data_items == NULL.
+ */
 typedef struct {
-  size_t capacity;
-  size_t node_count;
-  struct ast_node** data_items;
+  size_t capacity;              /**< počet prvků, pro které je alokované místo */
+  size_t node_count;            /**< počet skutečně uložených prvků */
+  struct ast_node **data_items; /**< pole ukazatelů na uzly */
 } ast_node_array_t;
 
 
- /**< jeden seznam parametrů (u AST_FUNC_DEF) nebo argumentů (u AST_CALL);
-      každý seznam v závorkách je jeden takový uzel (2.3, 5.10) */
+/**
+ * @brief Uzel abstraktního syntaktického stromu
+ *
+ * Platná větev unie se vždy určuje podle hodnoty kind.
+ *
+ * Pravidla:
+ * - Nepovinný potomek (např. typ u definice proměnné, hodnota return,
+ *   větev else, návratový typ funkce) je NULL, pokud ve zdrojovém kódu
+ *   chybí.
+ * - Uzel vlastní své potomky, svá pole a své řetězce; ast_node_free
+ *   je uvolní.
+ * - data_type je vypůjčený ukazatel na typový uzel, který patří jinam
+ *   (sdílený vestavěný typ nebo typ z definice). Vyplňuje ho sémantická
+ *   analýza, parser ho nechává NULL. ast_node_free ho nikdy neuvolňuje.
+ */
 struct ast_node {
-  ast_kind_t kind;
-  int column;
-  int row;
-  struct ast_node* data_type;
+  ast_kind_t kind;              /**< druh uzlu, určuje platnou větev unie */
+  int column;                   /**< sloupec ve zdrojovém kódu */
+  int row;                      /**< řádek ve zdrojovém kódu */
+  struct ast_node *data_type;   /**< typ výrazu, doplní sémantika */
 
   union {
     struct {
@@ -281,4 +301,20 @@ void ast_node_array_free(ast_node_array_t* node_array);
  * proto ho volající musí uvolnit
  */
 bool ast_node_array_add(ast_node_array_t* node_array, ast_node_t* node);
+
+/**
+ * @brief vytvoří uzel ast stromu, všechny ostatní položky budou vynulované a všechna pole prázdná.
+ * @param row řádek, na kterém se uzel nachází
+ * @param column sloupec, na kterém se uzel nachází
+ * @param kind druh uzlu ast stromu
+ * @return Vrací ukazatel na uzel vytvořený nebo NULL při selhání alokace
+ */
+ast_node_t* ast_node_create(int row, int column, ast_kind_t kind);
+
+/**
+ * @brief Uvolní rekurzivně všechny jeho podstromy, vlastní řetězec a pole
+ * @param node Ukazatel na uzel, který je uvolňován, pokud node bude NULL, tak se nic neuvolní.
+ *             Uzel data_type nesmí nikdy uvolnit.
+ */
+void ast_node_free(ast_node_t* node);
 #endif // AST_H
