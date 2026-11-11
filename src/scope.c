@@ -24,8 +24,8 @@
 /**
  * @brief Vnitřní struktura zásobníku rozsahů platnosti
  *
- * Invariant: `depth <= capacity`, platné jsou právě prvky `blocks[0]` až
- * `blocks[depth - 1]` a nejvnitřnější blok je `blocks[depth - 1]`.
+ * Invariant: `depth <= capacity` a platné jsou právě prvky `blocks[0]` až
+ * `blocks[depth - 1]`, nejvnitřnější blok je `blocks[depth - 1]`.
  */
 struct scope_stack {
   symtable_t *functions;
@@ -33,8 +33,6 @@ struct scope_stack {
   size_t depth;
   size_t capacity;
 };
-
-/* --- Veřejné funkce rozhraní --- */
 
 /**
  * @brief Vytvoří prázdný zásobník (hloubka 0) a prázdnou tabulku funkcí.
@@ -95,7 +93,7 @@ size_t scope_depth(const scope_stack_t *stack) {
 }
 
 /**
- * @brief Otevře nový blok (nová prázdná tabulka symbolů na vrcholu zásobníku).
+ * @brief Otevře nový blok.
  *
  * Při selhání zůstane zásobník beze změny (pole může zůstat větší, ale
  * hloubka a obsah se nemění).
@@ -147,4 +145,56 @@ void scope_pop(scope_stack_t *stack) {
 
   stack->depth--;
   symtable_free(stack->blocks[stack->depth]);
+}
+
+/**
+ * @brief Deklaruje symbol v nejvnitřnějším bloku.
+ *
+ * Nová proměnná má `var.type == TYPE_UNKNOWN` a `is_mutable == false`. Parser
+ * musí nastavit typ a u `var` i `is_mutable`.
+ *
+ * @param stack Ukazatel na zásobník (nesmí být NULL, hloubka musí být > 0).
+ * @param name Jméno symbolu (nesmí být NULL).
+ * @param out Nesmí být NULL. Při SYMTABLE_OK se do `*out` uloží vytvořený
+ * symbol, jinak se do `*out` zapíše NULL.
+ * @return SYMTABLE_OK při úspěchu.
+ * @return SYMTABLE_ERR_ALREADY_EXISTS při duplicitě v tomto bloku.
+ * @return SYMTABLE_ERR_ALLOC při selhání alokace.
+ */
+symtable_result_t scope_declare(scope_stack_t *stack, const char *name,
+                                symbol_t **out) {
+  assert(stack != NULL);
+  assert(name != NULL);
+  assert(out != NULL);
+  assert(stack->depth > 0);
+
+  symtable_result_t res =
+      symtable_insert(stack->blocks[stack->depth - 1], name, out);
+  if (res == SYMTABLE_OK) {
+    (*out)->data.var.type = TYPE_UNKNOWN;
+  }
+
+  return res;
+}
+
+/**
+ * @brief Vyhledá symbol od nejvnitřnějšího bloku ke dnu zásobníku a nakonec
+ * v tabulce globálních funkcí.
+ *
+ * @param stack Ukazatel na zásobník (nesmí být NULL).
+ * @param name Hledané jméno (nesmí být NULL).
+ * @return Ukazatel na první nalezený symbol, nebo NULL, pokud jméno nikde není.
+ */
+symbol_t *scope_lookup(const scope_stack_t *stack, const char *name) {
+  assert(stack != NULL);
+  assert(name != NULL);
+
+  for (size_t i = stack->depth; i > 0; i--) {
+    symbol_t *sym = symtable_search(stack->blocks[i - 1], name);
+    if (sym != NULL) {
+      return sym;
+    }
+  }
+
+  return symtable_search(stack->functions, name);
 }
