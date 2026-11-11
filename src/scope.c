@@ -18,8 +18,14 @@
 /** @brief Počáteční kapacita tabulky globálních funkcí */
 #define SCOPE_FUNCTIONS_CAPACITY 16
 
+/** @brief Počáteční kapacita tabulky jednoho bloku (0 = minimum tabulky) */
+#define SCOPE_BLOCK_CAPACITY 0
+
 /**
  * @brief Vnitřní struktura zásobníku rozsahů platnosti
+ *
+ * Invariant: `depth <= capacity`, platné jsou právě prvky `blocks[0]` až
+ * `blocks[depth - 1]` a nejvnitřnější blok je `blocks[depth - 1]`.
  */
 struct scope_stack {
   symtable_t *functions;
@@ -74,6 +80,60 @@ void scope_free(scope_stack_t *stack) {
   free(stack->blocks);
   symtable_free(stack->functions);
   free(stack);
+}
+
+/**
+ * @brief Vrátí počet právě otevřených bloků.
+ *
+ * @param stack Ukazatel na zásobník (nesmí být NULL).
+ * @return Hloubka zásobníku, 0 při žádném otevřeném bloku.
+ */
+size_t scope_depth(const scope_stack_t *stack) {
+  assert(stack != NULL);
+
+  return stack->depth;
+}
+
+/**
+ * @brief Otevře nový blok (nová prázdná tabulka symbolů na vrcholu zásobníku).
+ *
+ * Při selhání zůstane zásobník beze změny (pole může zůstat větší, ale
+ * hloubka a obsah se nemění).
+ *
+ * @param stack Ukazatel na zásobník (nesmí být NULL).
+ * @return true Pokud byl blok otevřen.
+ * @return false Při selhání alokace nebo přetečení kapacity zásobníku.
+ */
+bool scope_push(scope_stack_t *stack) {
+  assert(stack != NULL);
+
+  if (stack->depth == stack->capacity) {
+    if (stack->capacity > SIZE_MAX / 2) {
+      return false;
+    }
+    size_t new_capacity = stack->capacity * 2;
+
+    if (new_capacity > SIZE_MAX / sizeof *stack->blocks) {
+      return false;
+    }
+
+    symtable_t **new_blocks =
+        realloc(stack->blocks, new_capacity * sizeof *new_blocks);
+    if (!new_blocks) {
+      return false;
+    }
+    stack->blocks = new_blocks;
+    stack->capacity = new_capacity;
+  }
+
+  symtable_t *table = symtable_init(SCOPE_BLOCK_CAPACITY);
+  if (!table) {
+    return false;
+  }
+
+  stack->blocks[stack->depth] = table;
+  stack->depth++;
+  return true;
 }
 
 /**
