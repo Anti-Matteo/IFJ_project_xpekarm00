@@ -11,6 +11,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* sdílené typové uzly pro vestavěné typy
+ * Pozice (row, column) je 0, protože tyto uzly nepocházejí ze zdrojáku. */
+ast_node_t ast_type_int = {
+    .kind = AST_TYPE_NAMED,
+    .type_named = {.builtin = AST_BUILTIN_INT, .name = NULL}};
+
+ast_node_t ast_type_double = {
+    .kind = AST_TYPE_NAMED,
+    .type_named = {.builtin = AST_BUILTIN_DOUBLE, .name = NULL}};
+
+ast_node_t ast_type_string = {
+    .kind = AST_TYPE_NAMED,
+    .type_named = {.builtin = AST_BUILTIN_STRING, .name = NULL}};
+
+ast_node_t ast_type_boolean = {
+    .kind = AST_TYPE_NAMED,
+    .type_named = {.builtin = AST_BUILTIN_BOOLEAN, .name = NULL}};
+
+ast_node_t ast_type_unit = {
+    .kind = AST_TYPE_NAMED,
+    .type_named = {.builtin = AST_BUILTIN_UNIT, .name = NULL}};
+
 /** @brief Nastaví pole do prázdného stavu. */
 void ast_node_array_init(ast_node_array_t *node_array) {
   node_array->capacity = 0;
