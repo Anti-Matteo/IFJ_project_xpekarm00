@@ -72,6 +72,8 @@ void scope_pop(scope_stack_t *stack);
  * @brief Deklaruje symbol v nejvnitřnějším bloku.
  *
  * Duplicita se hledá jen v tomto bloku, takže shadowing není chyba.
+ * Nová proměnná má `var.type == TYPE_UNKNOWN` a `is_mutable == false`. Parser
+ * musí nastavit typ a u `var` i `is_mutable`.
  *
  * @param stack Ukazatel na zásobník (nesmí být NULL, hloubka musí být > 0).
  * @param name Jméno symbolu (nesmí být NULL).
@@ -99,6 +101,9 @@ symbol_t *scope_lookup(const scope_stack_t *stack, const char *name);
 
 /**
  * @brief Deklaruje globální funkci v tabulce funkcí.
+ *
+ * Nový symbol má `kind == SYMBOL_FUNC` a `return_type == TYPE_UNKNOWN`.
+ * Parser musí nastavit návratový typ a parametry.
  *
  * @param stack Ukazatel na zásobník (nesmí být NULL).
  * @param name Jméno funkce (nesmí být NULL).
