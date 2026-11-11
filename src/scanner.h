@@ -83,6 +83,7 @@ typedef struct
 {
     token_type type;
     tok_value value;
+    bool had_newline;
     int line;
 } token;
 

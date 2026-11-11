@@ -87,6 +87,23 @@ static bool indent_push(scanner *sc, int indent)
 }
 
 /**
+ * @brief Pomocná funkce pro uvolnění alokované hodnoty tokenu při chybě.
+ */
+static void free_token_value(token *tok)
+{
+    if (tok->type == TOK_ID && tok->value.id_value != NULL)
+    {
+        free(tok->value.id_value);
+        tok->value.id_value = NULL;
+    }
+    else if (tok->type == TOK_STRING && tok->value.string_value != NULL)
+    {
+        free(tok->value.string_value);
+        tok->value.string_value = NULL;
+    }
+}
+
+/**
  * @brief Zkontroluje token a aktualizuje stav scanneru.
  * @param sc Ukazatel na scanner.
  * @param tok Ukazatel na token.
@@ -94,6 +111,15 @@ static bool indent_push(scanner *sc, int indent)
  */
 static int check_token(scanner *sc, token *tok)
 {
+    if (sc->paren_depth > 0)
+    {
+        tok->had_newline = sc->seen_newline_in_parens;
+    }
+    else
+    {
+        tok->had_newline = sc->seen_newline;
+    }
+
     if (tok->type == TOK_LPAR)
     {
         sc->paren_depth++;
@@ -113,6 +139,7 @@ static int check_token(scanner *sc, token *tok)
 
     if (sc->nl_mode == NL_MUST_NOT && sc->seen_newline)
     {
+        free_token_value(tok);
         return ERR_SYNTAX;
     }
 
@@ -120,11 +147,15 @@ static int check_token(scanner *sc, token *tok)
     {
         if (tok->type != TOK_SEMI && tok->type != TOK_DEDENT && tok->type != TOK_EOF)
         {
+            free_token_value(tok);
             return ERR_SYNTAX;
         }
     }
 
-    sc->seen_newline = false;
+    if (tok->type != TOK_INDENT && tok->type != TOK_DEDENT)
+    {
+        sc->seen_newline = false;
+    }
     return ERR_OK;
 }
 
