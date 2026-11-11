@@ -198,3 +198,45 @@ symbol_t *scope_lookup(const scope_stack_t *stack, const char *name) {
 
   return symtable_search(stack->functions, name);
 }
+
+/**
+ * @brief Deklaruje globální funkci v tabulce funkcí.
+ *
+ * Nový symbol má `kind == SYMBOL_FUNC` a `return_type == TYPE_UNKNOWN`.
+ *
+ * @param stack Ukazatel na zásobník (nesmí být NULL).
+ * @param name Jméno funkce (nesmí být NULL).
+ * @param out Nesmí být NULL. Při SYMTABLE_OK se do `*out` uloží vytvořený
+ * symbol, jinak se do `*out` zapíše NULL.
+ * @return SYMTABLE_OK při úspěchu.
+ * @return SYMTABLE_ERR_ALREADY_EXISTS při redefinici funkce.
+ * @return SYMTABLE_ERR_ALLOC při selhání alokace.
+ */
+symtable_result_t scope_declare_function(scope_stack_t *stack, const char *name,
+                                         symbol_t **out) {
+  assert(stack != NULL);
+  assert(name != NULL);
+  assert(out != NULL);
+
+  symtable_result_t res = symtable_insert(stack->functions, name, out);
+  if (res == SYMTABLE_OK) {
+    (*out)->kind = SYMBOL_FUNC;
+    (*out)->data.func.return_type = TYPE_UNKNOWN;
+  }
+
+  return res;
+}
+
+/**
+ * @brief Vyhledá globální funkci jen v tabulce funkcí, proměnné ignoruje.
+ *
+ * @param stack Ukazatel na zásobník (nesmí být NULL).
+ * @param name Hledané jméno (nesmí být NULL).
+ * @return Ukazatel na funkci, nebo NULL, pokud neexistuje.
+ */
+symbol_t *scope_lookup_function(const scope_stack_t *stack, const char *name) {
+  assert(stack != NULL);
+  assert(name != NULL);
+
+  return symtable_search(stack->functions, name);
+}
