@@ -1,6 +1,9 @@
 # --- finalny subor
 ifj_projekt
 
+# --- testy (prelozene binarky)
+tests/test_ast
+
 # --- objektove subory
 src/*.o
 *.o
