@@ -158,6 +158,49 @@ static char *str_dup(const char *str) {
   return copy;
 }
 
+/**
+ * @brief Zdvojnásobí kapacitu tabulky a přesune do nového pole ukazatele na
+ * symboly.
+ *
+ * Symboly se nekopírují, přesouvají se jen ukazatele, takže ukazatele získané
+ * dříve ze symtable_insert zůstávají platné.
+ *
+ * @param table Ukazatel na tabulku symbolů (nesmí být NULL).
+ * @return true Pokud byla tabulka zvětšena.
+ * @return false Při přetečení kapacity nebo selhání alokace.
+ */
+static bool rehash(symtable_t *table) {
+  assert(table != NULL);
+
+  if (table->capacity > SIZE_MAX / 2) {
+    return false;
+  }
+  size_t new_capacity = table->capacity * 2;
+
+  symbol_t **new_buckets = calloc(new_capacity, sizeof *new_buckets);
+  if (!new_buckets) {
+    return false;
+  }
+
+  for (size_t i = 0; i < table->capacity; i++) {
+    symbol_t *sym = table->buckets[i];
+    if (sym == NULL) {
+      continue;
+    }
+
+    size_t index = hash_function(sym->name) & (new_capacity - 1);
+    while (new_buckets[index] != NULL) {
+      index = (index + 1) & (new_capacity - 1);
+    }
+    new_buckets[index] = sym;
+  }
+
+  free(table->buckets);
+  table->buckets = new_buckets;
+  table->capacity = new_capacity;
+  return true;
+}
+
 /* --- Veřejné funkce rozhraní --- */
 
 /**
@@ -255,6 +298,18 @@ symtable_result_t symtable_insert(symtable_t *table, const char *key,
   if (table->buckets[slot] != NULL) {
     *out = NULL;
     return SYMTABLE_ERR_ALREADY_EXISTS;
+  }
+
+  // Limit zaplnění 75 %. Kapacita je mocnina dvou >= 8, takže capacity / 4 je
+  // přesné a výsledek nemůže přetéct.
+  if (table->count + 1 >
+      table->capacity / SYMTABLE_MAX_LOAD_DEN * SYMTABLE_MAX_LOAD_NUM) {
+    if (!rehash(table)) {
+      *out = NULL;
+      return SYMTABLE_ERR_ALLOC;
+    }
+    slot = find_slot(table, key);
+    assert(slot < table->capacity);
   }
 
   char *key_copy = str_dup(key);
