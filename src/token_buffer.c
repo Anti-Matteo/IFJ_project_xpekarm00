@@ -6,6 +6,7 @@
  * Autor: Šimon Špaček [xspaces00]
  */
 
+#include <stdlib.h>
 #include "parser_internal.h"
 #include "errors.h"
 
