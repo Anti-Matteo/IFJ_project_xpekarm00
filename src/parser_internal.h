@@ -9,4 +9,58 @@
 #ifndef PARSER_INTERNAL_H
 #define PARSER_INTERNAL_H
 
+#include "scanner.h"
+#define TOKEN_BUFFER_CAP 2
+
+/**
+ * @brief Struktura pro buffer tokenů.
+ * Obsahuje ukazatel na scanner, pole tokenů, index hlavy a počet tokenů v
+ * bufferu.
+ */
+typedef struct {
+  scanner *sc;
+  token buf[TOKEN_BUFFER_CAP];
+  size_t head;
+  size_t count;
+} token_buffer;
+
+/**
+ * @brief Inicializuje buffer tokenů.
+ * @param tb Ukazatel na buffer tokenů.
+ * @param sc Ukazatel na scanner.
+ */
+void tok_buffer_init(token_buffer *tb, scanner *sc);
+
+/**
+ * @brief Zruší buffer tokenů a uvolní paměť.
+ * @param tb Ukazatel na buffer tokenů.
+ */
+void tok_buffer_destroy(token_buffer *tb);
+
+/**
+ * @brief Načte další token do bufferu.
+ * @param index Index tokenu v bufferu (0 = aktuální, 1 = další).
+ * @param tb Ukazatel na buffer tokenů.
+ * @param tok Ukazatel na token, do kterého se uloží načtený token.
+ * @return ERR_OK při úspěchu, jinak chybový kód.
+ */
+int tok_buffer_peek(size_t index, token_buffer *tb, token *tok);
+
+/**
+ * @brief Odstraní první token z bufferu.
+ * @param tb Ukazatel na buffer tokenů.
+ */
+void tok_buffer_consume(token_buffer *tb);
+
+/**
+ * @brief Pomocná funkce pro AST parseru, která vezme hodnotu tokenu typu STRING
+ * nebo ID a vrací ji. Hodnota v tokenu se nastaví na NULL aby ji consume
+ * neuvolnil. Danou hodnotu je nutné uvolnit po použití, odpovědnost přebírá
+ * AST.
+ * @param tb Ukazatel na buffer tokenů.
+ * @return Ukazatel na string s hodnotou tokenu, nebo NULL, když je buffer
+ * prázdný.
+ */
+char *tok_buffer_take_str(token_buffer *tb);
+
 #endif // PARSER_INTERNAL_H
