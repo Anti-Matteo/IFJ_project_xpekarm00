@@ -54,38 +54,38 @@ static void test_parse_valid_types(void)
     FILE *f = setup_input("Int Double String Unit");
     scanner sc;
     scanner_init(&sc, f);
-    token_buffer tb;
-    tok_buffer_init(&tb, &sc);
+    parser_t parser;
+    tok_buffer_init(&parser.tb, &sc);
 
     ast_node_t *node = NULL;
     int rc;
 
     /* 1. Int */
-    rc = parse_type(&tb, &node);
+    rc = parse_type(&parser, &node);
     CHECK(rc == ERR_OK, "parse_type(Int) vraci ERR_OK");
     CHECK(node != NULL && node->kind == AST_TYPE_NAMED, "Vytvoren uzel AST_TYPE_NAMED");
     CHECK(node->type_named.builtin == AST_BUILTIN_INT, "Rozpoznan AST_BUILTIN_INT");
     ast_node_free(node);
 
     /* 2. Double */
-    rc = parse_type(&tb, &node);
+    rc = parse_type(&parser, &node);
     CHECK(rc == ERR_OK, "parse_type(Double) vraci ERR_OK");
     CHECK(node->type_named.builtin == AST_BUILTIN_DOUBLE, "Rozpoznan AST_BUILTIN_DOUBLE");
     ast_node_free(node);
 
     /* 3. String */
-    rc = parse_type(&tb, &node);
+    rc = parse_type(&parser, &node);
     CHECK(rc == ERR_OK, "parse_type(String) vraci ERR_OK");
     CHECK(node->type_named.builtin == AST_BUILTIN_STRING, "Rozpoznan AST_BUILTIN_STRING");
     ast_node_free(node);
 
     /* 4. Unit */
-    rc = parse_type(&tb, &node);
+    rc = parse_type(&parser, &node);
     CHECK(rc == ERR_OK, "parse_type(Unit) vraci ERR_OK");
     CHECK(node->type_named.builtin == AST_BUILTIN_UNIT, "Rozpoznan AST_BUILTIN_UNIT");
     ast_node_free(node);
 
-    tok_buffer_destroy(&tb);
+    tok_buffer_destroy(&parser.tb);
     scanner_destroy(&sc);
     fclose(f);
 }
@@ -96,23 +96,23 @@ static void test_parse_invalid_types(void)
     FILE *f = setup_input("Boolean 123");
     scanner sc;
     scanner_init(&sc, f);
-    token_buffer tb;
-    tok_buffer_init(&tb, &sc);
+    parser_t parser;
+    tok_buffer_init(&parser.tb, &sc);
 
     ast_node_t *node = NULL;
     int rc;
 
     /* 1. Boolean -> ocekavame ERR_SYNTAX */
-    rc = parse_type(&tb, &node);
+    rc = parse_type(&parser, &node);
     CHECK(rc == ERR_SYNTAX, "parse_type(Boolean) vraci ERR_SYNTAX");
     CHECK(node == NULL, "Při chybě se nevrací žádný alokovaný uzel");
-    tok_buffer_consume(&tb); // Zahozeni chybneho tokenu pro dalsi test
+    tok_buffer_consume(&parser.tb); // Zahozeni chybneho tokenu pro dalsi test
 
     /* 2. 123 -> ocekavame ERR_SYNTAX */
-    rc = parse_type(&tb, &node);
+    rc = parse_type(&parser, &node);
     CHECK(rc == ERR_SYNTAX, "parse_type(123) vraci ERR_SYNTAX");
 
-    tok_buffer_destroy(&tb);
+    tok_buffer_destroy(&parser.tb);
     scanner_destroy(&sc);
     fclose(f);
 }
@@ -122,31 +122,31 @@ static void test_token_buffer_mechanics(void)
     FILE *f = setup_input("val myVar = \"hello\"");
     scanner sc;
     scanner_init(&sc, f);
-    token_buffer tb;
-    tok_buffer_init(&tb, &sc);
+    parser_t parser;
+    tok_buffer_init(&parser.tb, &sc);
     token tok;
 
     /* Nacteni az na druhy token bez spotrebovani prvniho */
-    CHECK(tok_buffer_peek(1, &tb, &tok) == ERR_OK, "Peek na index 1 uspesny");
+    CHECK(tok_buffer_peek(1, &parser.tb, &tok) == ERR_OK, "Peek na index 1 uspesny");
     CHECK(tok.type == TOK_ID, "Dalsi token je TOK_ID (myVar)");
 
     /* V bufferu jsou ted min. 2 tokeny. Spotrebujeme prvni (val). */
-    tok_buffer_peek(0, &tb, &tok);
+    tok_buffer_peek(0, &parser.tb, &tok);
     CHECK(tok.type == TOK_KW_VAL, "Aktualni token je TOK_KW_VAL");
-    tok_buffer_consume(&tb);
+    tok_buffer_consume(&parser.tb);
 
     /* Ted je na cele TOK_ID (myVar). Vyzkousime ukradnuti stringu. */
-    tok_buffer_peek(0, &tb, &tok);
+    tok_buffer_peek(0, &parser.tb, &tok);
     CHECK(tok.type == TOK_ID, "Po consume je na cele TOK_ID");
 
-    char *stolen_str = tok_buffer_take_str(&tb);
+    char *stolen_str = tok_buffer_take_str(&parser.tb);
     CHECK(stolen_str != NULL && strcmp(stolen_str, "myVar") == 0, "Uspesne ukraden string 'myVar'");
 
     /* Consume nyni nesmi smazat nas ukradeny string */
-    tok_buffer_consume(&tb);
+    tok_buffer_consume(&parser.tb);
 
     /* Zbyva '=' a '"hello"'. Nechame je smazat pres destroy, Valgrind hlida leaky. */
-    tok_buffer_destroy(&tb);
+    tok_buffer_destroy(&parser.tb);
     scanner_destroy(&sc);
     fclose(f);
 

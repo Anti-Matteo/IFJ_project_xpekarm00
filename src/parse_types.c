@@ -11,10 +11,12 @@
 #include "ast.h"
 #include "errors.h"
 
-int parse_type(token_buffer *tb, ast_node_t **out_type)
+int parse_type(parser_t *p, ast_node_t **out_type)
 {
     token tok;
-    int result = tok_buffer_peek(0, tb, &tok);
+    *out_type = NULL;
+    int result = tok_buffer_peek(0, &p->tb, &tok);
+
     if (result != ERR_OK)
     {
         return result;
@@ -47,7 +49,7 @@ int parse_type(token_buffer *tb, ast_node_t **out_type)
     type_node->type_named.builtin = builtin_type;
     type_node->type_named.name = NULL;
 
-    tok_buffer_consume(tb);
+    tok_buffer_consume(&p->tb);
     *out_type = type_node;
     return ERR_OK;
 }

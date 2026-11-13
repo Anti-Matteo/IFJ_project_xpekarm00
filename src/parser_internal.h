@@ -27,6 +27,15 @@ typedef struct
 } token_buffer;
 
 /**
+ * @brief Struktura pro parser.
+ * Obsahuje ukazatel na buffer tokenů.
+ */
+typedef struct
+{
+  token_buffer tb;
+} parser_t;
+
+/**
  * @brief Inicializuje buffer tokenů.
  * @param tb Ukazatel na buffer tokenů.
  * @param sc Ukazatel na scanner.
@@ -41,6 +50,10 @@ void tok_buffer_destroy(token_buffer *tb);
 
 /**
  * @brief Načte další token do bufferu.
+ * Token je z bufferu pouze zapůjčený a jeho obsah (včetně ukazatele na řetězec)
+ * platí pouze do dalšího zavolání tok_buffer_consume.
+ * Řetězec z tokenu nikdy neuvolňuj (hrozí Double Free), pokud si ho chceš
+ * ponechat pro AST, převezmi jeho vlastnictví výhradně přes tok_buffer_take_str.
  * @param index Index tokenu v bufferu (0 = aktuální, 1 = další).
  * @param tb Ukazatel na buffer tokenů.
  * @param tok Ukazatel na token, do kterého se uloží načtený token.
@@ -71,5 +84,5 @@ char *tok_buffer_take_str(token_buffer *tb);
  * @param out_type Ukazatel na ukazatel, do kterého se uloží vytvořený AST uzel.
  * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném typu nebo ERR_INTERNAL při chybě ve vytváření nového uzlu.
  */
-int parse_type(token_buffer *tb, ast_node_t **out_type);
+int parse_type(parser_t *p, ast_node_t **out_type);
 #endif // PARSER_INTERNAL_H

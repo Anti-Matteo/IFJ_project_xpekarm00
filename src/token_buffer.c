@@ -39,6 +39,11 @@ void tok_buffer_destroy(token_buffer *tb)
 
 int tok_buffer_peek(size_t index, token_buffer *tb, token *tok)
 {
+    if (index >= TOKEN_BUFFER_CAP)
+    {
+        return ERR_INTERNAL;
+    }
+
     while (tb->count <= index)
     {
         int target_idx = (tb->head + tb->count) % TOKEN_BUFFER_CAP;
