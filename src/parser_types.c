@@ -1,5 +1,5 @@
 /**
- * @file parse_types.c
+ * @file parser_types.c
  * @brief Parsování typů pro IFJ26.
  * Projekt: Implementace překladače imperativního jazyka IFJ26
  * Varianta: TRP-izp

@@ -17,7 +17,7 @@
 
 /*
 Překlad a spuštění:
-gcc -std=c11 -Wall -Wextra -g -Isrc tests/test_parser_types.c src/parse_types.c src/token_buffer.c src/scanner.c src/ast.c -o tests/test_parser_types
+gcc -std=c11 -Wall -Wextra -g -Isrc tests/test_parser_types.c src/parser_types.c src/token_buffer.c src/scanner.c src/ast.c -o tests/test_parser_types
 
 Valgrind:
 valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes ./tests/test_parser_types
