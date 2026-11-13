@@ -15,6 +15,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*
+Překlad a spuštění:
+gcc -std=c11 -Wall -Wextra -g -Isrc tests/test_parser_params.c src/parser_lists.c src/parser_types.c src/token_buffer.c src/scanner.c src/ast.c -o tests/test_parser_params ./tests/test_parser_params
+
+Valgrind:
+valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./tests/test_parser_params
+*/
+
 static int checks_total = 0;
 static int checks_failed = 0;
 
