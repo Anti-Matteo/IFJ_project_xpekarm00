@@ -85,4 +85,21 @@ char *tok_buffer_take_str(token_buffer *tb);
  * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném typu nebo ERR_INTERNAL při chybě ve vytváření nového uzlu.
  */
 int parse_type(parser_t *p, ast_node_t **out_type);
+
+/**
+ * @brief Parsuje jeden seznam parametrů z definice funkce (např. `(a: Int, b: String)` nebo `()`).
+ *
+ * Vytvoří a vrátí AST uzel typu AST_ARGS_PARAMS_ARRAY. Pokud je seznam prázdný `()`,
+ * uzel se vytvoří, ale jeho vnitřní list_array zůstane prázdný.
+ *
+ * DŮLEŽITÉ PRO PARSER :
+ * Funkce předpokládá, že aktuální token v bufferu (na indexu 0) je otevírací závorka '('.
+ * Funkce tuto závorku sama zkontroluje a zkonzumuje, následně zpracuje všechny parametry
+ * a na konci úspěšně zkonzumuje i uzavírací závorku ')'.
+ *
+ * @param p Ukazatel na parser (obsahuje token buffer).
+ * @param out_params Výstupní parametr, do kterého se uloží vytvořený uzel (při chybě se nastaví na NULL).
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi jinak ERR_INTERNAL.
+ */
+int parse_params(parser_t *p, ast_node_t **out_params);
 #endif // PARSER_INTERNAL_H
