@@ -1,6 +1,6 @@
 /**
  * @file expr.h
- * @brief Hlavičkový soubor pro práci s výrazem (expr)
+ * @brief Hlavičkový soubor pro zpracování výrazů (precedenční analýza)
  *
  * Projekt: Implementace překladače imperativního jazyka IFJ26
  * Varianta: TRP-izp
@@ -13,17 +13,34 @@
 #include "parser.h"
 
 /**
- * @brief Zpracuje výraz. Buffer stojí před voláním na prvním prvku výrazu,
- * končí na prvním prvku po výrazu. Data_type u vytvořených uzlů zůstává NULL a
- * vytvořený podstrom patří volajícímu. Výraz končí prvním tokenem, který ho
- * nemůže prodloužit. Pokud neotevře žádne závorky, tak tam nepatří ")". Samotný
- * výraz podle specifikace nemůže pokračovat přes konec řádku.
- * @param p Parser, ze kterého se čtou tokeny
- * @param out_expr Při úspěchu obsahuje podstrom ast_node, při
- * chybě je NULL a uklízí ho funkce
- * @return Vrátí ERR_OK při úspěchu, ERR_LEXICAL (1) při lexikální chybě,
- *         ERR_SYNTAX (2) při syntaktické chybě nebo když první token nemůže
- * výraz začínat, ERR_INTERNAL (99) při chybě alokace.
+ * @brief Zpracuje jeden výraz precedenční analýzou a sestaví jeho podstrom AST.
+ *
+ * Před voláním stojí token buffer na prvním tokenu výrazu. Po návratu stojí
+ * na prvním tokenu za výrazem, tedy na ukončujícím tokenu (např. then, do,
+ * ',' nebo ')'), který funkce nespotřebuje a ponechá v bufferu pro volajícího.
+ *
+ * Výraz končí:
+ * - prvním tokenem, který výraz nemůže prodloužit,
+ * - tokenem ')' bez odpovídající '(' uvnitř výrazu,
+ * - před tokenem s had_newline == true (výraz nepokračuje přes konec řádku,
+ *   spec 1.2).
+ *
+ * V základním zadání výraz neobsahuje volání funkcí (spec 2.3, 3), ty
+ * zpracovává volající. TODO: FUNEXP – volání a vnořené výrazy v argumentech.
+ *
+ * Vytvořeným uzlům funkce ponechává data_type NULL, doplní ho sémantická
+ * analýza.
+ *
+ * @param p Parser, ze kterého se čtou tokeny.
+ * @param out_expr Výstup: při úspěchu kořen podstromu výrazu, jehož
+ *        vlastnictví přechází na volajícího. Při chybě je nastaven na NULL
+ *        a rozpracovaný podstrom uvolní funkce sama.
+ * @return ERR_OK při úspěchu,
+ *         ERR_LEXICAL (1) při lexikální chybě ve vstupu (předává se ze scanneru),
+ *         ERR_SYNTAX (2) při chybné syntaxi výrazu, včetně případu, kdy
+ *         první token nemůže výraz začínat (prázdný výraz),
+ *         ERR_INTERNAL (99) při chybě alokace.
  */
 int parse_expr(parser_t *p, ast_node_t **out_expr);
+
 #endif // EXPR_H
