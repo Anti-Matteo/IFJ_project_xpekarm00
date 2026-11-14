@@ -91,4 +91,37 @@ char *tok_buffer_take_str(token_buffer *tb);
  * ERR_INTERNAL při chybě ve vytváření nového uzlu.
  */
 int parse_type(parser_t *p, ast_node_t **out_type);
+
+/**
+ * @brief Parsuje jeden seznam parametrů z definice funkce (např. `(a: Int, b: String)` nebo `()`).
+ *
+ * Vytvoří a vrátí AST uzel typu AST_ARGS_PARAMS_ARRAY. Pokud je seznam prázdný `()`,
+ * uzel se vytvoří, ale jeho vnitřní list_array zůstane prázdný.
+ *
+ * DŮLEŽITÉ PRO PARSER :
+ * Funkce předpokládá, že aktuální token v bufferu (na indexu 0) je otevírací závorka '('.
+ * Funkce tuto závorku sama zkontroluje a zkonzumuje, následně zpracuje všechny parametry
+ * a na konci úspěšně zkonzumuje i uzavírací závorku ')'.
+ *
+ * @param p Ukazatel na parser (obsahuje token buffer).
+ * @param out_params Výstupní parametr, do kterého se uloží vytvořený uzel (při chybě se nastaví na NULL).
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi jinak ERR_INTERNAL.
+ */
+int parse_params(parser_t *p, ast_node_t **out_params);
+
+/**
+ * @brief Parsuje jeden seznam argumentů z volání funkce (např. `(10, "test", x)` nebo `()`).
+ *
+ * Vytvoří AST uzel typu AST_ARGS_PARAMS_ARRAY a připojí ho nakonec předaného pole.
+ *
+ * DŮLEŽITÉ PRO PARSER (kontrakt):
+ * Funkce předpokládá, že aktuální token v bufferu (na indexu 0) je otevírací závorka '('.
+ * Funkce tuto závorku sama zkontroluje a zkonzumuje, následně zpracuje všechny argumenty
+ * a na konci úspěšně zkonzumuje i uzavírací závorku ')'.
+ *
+ * @param p Ukazatel na parser (obsahuje token buffer).
+ * @param out_args Ukazatel na inicializované pole uzlů. Při úspěchu se do něj přidá uzel AST_ARGS_PARAMS_ARRAY, při chybě zůstane pole nezměněno.
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi jiank ERR_INTERNAL.
+ */
+int parse_args(parser_t *p, ast_node_array_t *out_args);
 #endif // PARSER_INTERNAL_H
