@@ -16,11 +16,11 @@
 
 /**
  * @brief Struktura pro buffer tokenů.
- * Obsahuje ukazatel na scanner, pole tokenů, index hlavy a počet tokenů v
+ * Obsahuje scanner, pole tokenů, index hlavy a počet tokenů v
  * bufferu.
  */
 typedef struct {
-  scanner *sc;
+  scanner sc;
   token buf[TOKEN_BUFFER_CAP];
   size_t head;
   size_t count;
@@ -28,22 +28,22 @@ typedef struct {
 
 /**
  * @brief Struktura pro parser.
- * Obsahuje buffer tokenů a scanner
+ * Obsahuje buffer tokenů.
  */
 struct parser {
   token_buffer tb;
-  scanner sc;
 };
 
 /**
- * @brief Inicializuje buffer tokenů.
+ * @brief Inicializuje buffer tokenů. Inicializuje scanner_init
  * @param tb Ukazatel na buffer tokenů.
- * @param sc Ukazatel na scanner.
+ * @param file file buffer nevlastní ani nezavírá.
  */
-void tok_buffer_init(token_buffer *tb, scanner *sc);
+void tok_buffer_init(token_buffer *tb, FILE *file);
 
 /**
- * @brief Zruší buffer tokenů a uvolní paměť.
+ * @brief Zruší buffer tokenů a uvolní paměť. Zavolá scanner_destroy. Nezavírá
+ * file, musí zavřít volající.
  * @param tb Ukazatel na buffer tokenů.
  */
 void tok_buffer_destroy(token_buffer *tb);
