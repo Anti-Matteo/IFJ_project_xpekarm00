@@ -9,41 +9,43 @@
 #ifndef PARSER_INTERNAL_H
 #define PARSER_INTERNAL_H
 
-#include "scanner.h"
 #include "ast.h"
+#include "parser.h"
+#include "scanner.h"
 #define TOKEN_BUFFER_CAP 2
 
 /**
  * @brief Struktura pro buffer tokenů.
- * Obsahuje ukazatel na scanner, pole tokenů, index hlavy a počet tokenů v
+ * Obsahuje scanner, pole tokenů, index hlavy a počet tokenů v
  * bufferu.
  */
 typedef struct
 {
-  scanner *sc;
-  token buf[TOKEN_BUFFER_CAP];
-  size_t head;
-  size_t count;
+    scanner sc;
+    token buf[TOKEN_BUFFER_CAP];
+    size_t head;
+    size_t count;
 } token_buffer;
 
 /**
  * @brief Struktura pro parser.
- * Obsahuje ukazatel na buffer tokenů.
+ * Obsahuje buffer tokenů.
  */
-typedef struct
+struct parser
 {
-  token_buffer tb;
-} parser_t;
+    token_buffer tb;
+};
 
 /**
- * @brief Inicializuje buffer tokenů.
+ * @brief Inicializuje buffer tokenů. Inicializuje scanner_init
  * @param tb Ukazatel na buffer tokenů.
- * @param sc Ukazatel na scanner.
+ * @param file file buffer nevlastní ani nezavírá.
  */
-void tok_buffer_init(token_buffer *tb, scanner *sc);
+void tok_buffer_init(token_buffer *tb, FILE *file);
 
 /**
- * @brief Zruší buffer tokenů a uvolní paměť.
+ * @brief Zruší buffer tokenů a uvolní paměť. Zavolá scanner_destroy. Nezavírá
+ * file, musí zavřít volající.
  * @param tb Ukazatel na buffer tokenů.
  */
 void tok_buffer_destroy(token_buffer *tb);
@@ -53,11 +55,13 @@ void tok_buffer_destroy(token_buffer *tb);
  * Token je z bufferu pouze zapůjčený a jeho obsah (včetně ukazatele na řetězec)
  * platí pouze do dalšího zavolání tok_buffer_consume.
  * Řetězec z tokenu nikdy neuvolňuj (hrozí Double Free), pokud si ho chceš
- * ponechat pro AST, převezmi jeho vlastnictví výhradně přes tok_buffer_take_str.
+ * ponechat pro AST, převezmi jeho vlastnictví výhradně přes
+ * tok_buffer_take_str.
  * @param index Index tokenu v bufferu (0 = aktuální, 1 = další).
  * @param tb Ukazatel na buffer tokenů.
  * @param tok Ukazatel na token, do kterého se uloží načtený token.
- * @return ERR_OK při úspěchu, jinak chybový kód.
+ * @return ERR_OK při úspěchu, ERR_INTERNAL při indexu mimo kapacitu bufferu,
+ * jinak chybový kód.
  */
 int tok_buffer_peek(size_t index, token_buffer *tb, token *tok);
 
@@ -74,15 +78,19 @@ void tok_buffer_consume(token_buffer *tb);
  * AST.
  * @param tb Ukazatel na buffer tokenů.
  * @return Ukazatel na string s hodnotou tokenu, nebo NULL, když je buffer
- * prázdný.
+ * prázdný, když token není TOK_ID nebo TOK_STRING nebo byl jeho řetězec už
+ * převzat
  */
 char *tok_buffer_take_str(token_buffer *tb);
 
 /**
- * @brief Parsuje typ z token bufferu a vrací AST uzel typu AST_TYPE_NAMED. Při úspěchu je aktuální token v bufferu zkonzumován.
- * @param tb Ukazatel na buffer tokenů.
+ * @brief Parsuje typ z token bufferu a vrací AST uzel typu AST_TYPE_NAMED. Při
+ * úspěchu je aktuální token v bufferu zkonzumován.
+ * @param p Ukazatel na parser.
  * @param out_type Ukazatel na ukazatel, do kterého se uloží vytvořený AST uzel.
- * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném typu nebo ERR_INTERNAL při chybě ve vytváření nového uzlu.
+ * Při chybě je NULL
+ * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném typu, při lexikální chybě ERR_LEXICAL
+ * nebo ERR_INTERNAL při chybě ve vytváření nového uzlu.
  */
 int parse_type(parser_t *p, ast_node_t **out_type);
 
@@ -98,8 +106,10 @@ int parse_type(parser_t *p, ast_node_t **out_type);
  * a na konci úspěšně zkonzumuje i uzavírací závorku ')'.
  *
  * @param p Ukazatel na parser (obsahuje token buffer).
- * @param out_params Výstupní parametr, do kterého se uloží vytvořený uzel (při chybě se nastaví na NULL).
- * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi jinak ERR_INTERNAL.
+ * @param out_params Výstupní parametr, do kterého se uloží vytvořený uzel (při chybě se nastaví na
+ * NULL).
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi při lexikální chybě ERR_LEXICAL, jinak
+ * ERR_INTERNAL.
  */
 int parse_params(parser_t *p, ast_node_t **out_params);
 
@@ -114,8 +124,10 @@ int parse_params(parser_t *p, ast_node_t **out_params);
  * a na konci úspěšně zkonzumuje i uzavírací závorku ')'.
  *
  * @param p Ukazatel na parser (obsahuje token buffer).
- * @param out_args Ukazatel na inicializované pole uzlů. Při úspěchu se do něj přidá uzel AST_ARGS_PARAMS_ARRAY, při chybě zůstane pole nezměněno.
- * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi jiank ERR_INTERNAL.
+ * @param out_args Ukazatel na inicializované pole uzlů. Při úspěchu se do něj přidá uzel
+ * AST_ARGS_PARAMS_ARRAY, při chybě zůstane pole nezměněno.
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi, při lexikální chybě ERR_LEXICAL, jinak
+ * ERR_INTERNAL.
  */
 int parse_args(parser_t *p, ast_node_array_t *out_args);
 #endif // PARSER_INTERNAL_H

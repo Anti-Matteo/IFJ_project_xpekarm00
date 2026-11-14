@@ -17,24 +17,26 @@
 
 /*
 Překlad a spuštění:
-gcc -std=c11 -Wall -Wextra -g -Isrc tests/test_parser_params.c src/parser_lists.c src/parser_types.c src/token_buffer.c src/scanner.c src/ast.c -o tests/test_parser_params ./tests/test_parser_params
+gcc -std=c11 -Wall -Wextra -g -Isrc tests/test_parser_params.c src/parser_lists.c src/parser_types.c
+src/token_buffer.c src/scanner.c src/ast.c -o tests/test_parser_params ./tests/test_parser_params
 
 Valgrind:
-valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./tests/test_parser_params
+valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1
+./tests/test_parser_params
 */
 
 static int checks_total = 0;
 static int checks_failed = 0;
 
-#define CHECK(cond, msg)                                                      \
-    do                                                                        \
-    {                                                                         \
-        checks_total++;                                                       \
-        if (!(cond))                                                          \
-        {                                                                     \
-            checks_failed++;                                                  \
-            fprintf(stderr, "  FAIL %s:%d: %s\n", __FILE__, __LINE__, (msg)); \
-        }                                                                     \
+#define CHECK(cond, msg)                                                                           \
+    do                                                                                             \
+    {                                                                                              \
+        checks_total++;                                                                            \
+        if (!(cond))                                                                               \
+        {                                                                                          \
+            checks_failed++;                                                                       \
+            fprintf(stderr, "  FAIL %s:%d: %s\n", __FILE__, __LINE__, (msg));                      \
+        }                                                                                          \
     } while (0)
 
 static FILE *setup_input(const char *text)
@@ -52,10 +54,8 @@ static FILE *setup_input(const char *text)
 static void test_empty_params(void)
 {
     FILE *f = setup_input("()");
-    scanner sc;
-    scanner_init(&sc, f);
     parser_t p;
-    tok_buffer_init(&p.tb, &sc);
+    tok_buffer_init(&p.tb, f);
 
     ast_node_t *params = NULL;
     int rc = parse_params(&p, &params);
@@ -65,13 +65,11 @@ static void test_empty_params(void)
           "(): vytvoren uzel AST_ARGS_PARAMS_ARRAY");
     if (params)
     {
-        CHECK(params->params_args_array.list_array.node_count == 0,
-              "(): seznam ma 0 prvku");
+        CHECK(params->params_args_array.list_array.node_count == 0, "(): seznam ma 0 prvku");
     }
 
     ast_node_free(params);
     tok_buffer_destroy(&p.tb);
-    scanner_destroy(&sc);
     fclose(f);
 }
 
@@ -79,11 +77,8 @@ static void test_empty_params(void)
 static void test_multiple_params(void)
 {
     FILE *f = setup_input("(n: Int) (a: String, b: Double, c: Unit)");
-    scanner sc;
-    scanner_init(&sc, f);
     parser_t p;
-    tok_buffer_init(&p.tb, &sc);
-
+    tok_buffer_init(&p.tb, f);
     ast_node_t *params = NULL;
 
     /* První seznam: (n: Int) */
@@ -96,8 +91,7 @@ static void test_multiple_params(void)
         ast_node_t *p0 = params->params_args_array.list_array.data_items[0];
         CHECK(p0->kind == AST_PARAM, "p0 je AST_PARAM");
         CHECK(strcmp(p0->param.variable_name->id.name, "n") == 0, "p0 jmeno je 'n'");
-        CHECK(p0->param.declared_type->type_named.builtin == AST_BUILTIN_INT,
-              "p0 typ je Int");
+        CHECK(p0->param.declared_type->type_named.builtin == AST_BUILTIN_INT, "p0 typ je Int");
     }
     ast_node_free(params);
 
@@ -123,7 +117,6 @@ static void test_multiple_params(void)
     ast_node_free(params);
 
     tok_buffer_destroy(&p.tb);
-    scanner_destroy(&sc);
     fclose(f);
 }
 
@@ -132,10 +125,8 @@ static void test_trailing_comma(void)
 {
     /* Validní koncová čárka (odřádkování před ')') */
     FILE *f1 = setup_input("(x: Int, y: Double,\n)");
-    scanner sc1;
-    scanner_init(&sc1, f1);
     parser_t p1;
-    tok_buffer_init(&p1.tb, &sc1);
+    tok_buffer_init(&p1.tb, f1);
 
     ast_node_t *params = NULL;
     int rc = parse_params(&p1, &params);
@@ -144,22 +135,18 @@ static void test_trailing_comma(void)
           "Trailing comma s \\n: nacteny 2 parametry");
     ast_node_free(params);
     tok_buffer_destroy(&p1.tb);
-    scanner_destroy(&sc1);
     fclose(f1);
 
     /* Neplatná koncová čárka (bez odřádkování před ')') */
     FILE *f2 = setup_input("(x: Int, )");
-    scanner sc2;
-    scanner_init(&sc2, f2);
     parser_t p2;
-    tok_buffer_init(&p2.tb, &sc2);
+    tok_buffer_init(&p2.tb, f2);
 
     params = NULL;
     rc = parse_params(&p2, &params);
     CHECK(rc == ERR_SYNTAX, "Trailing comma bez \\n: vraci ERR_SYNTAX");
     CHECK(params == NULL, "Trailing comma bez \\n: out_params je NULL (bez leaku)");
     tok_buffer_destroy(&p2.tb);
-    scanner_destroy(&sc2);
     fclose(f2);
 }
 
@@ -177,10 +164,8 @@ static void test_syntax_errors_cleanup(void)
     for (size_t i = 0; i < sizeof(bad_inputs) / sizeof(bad_inputs[0]); i++)
     {
         FILE *f = setup_input(bad_inputs[i]);
-        scanner sc;
-        scanner_init(&sc, f);
         parser_t p;
-        tok_buffer_init(&p.tb, &sc);
+        tok_buffer_init(&p.tb, f);
 
         ast_node_t *params = NULL;
         int rc = parse_params(&p, &params);
@@ -188,7 +173,6 @@ static void test_syntax_errors_cleanup(void)
         CHECK(params == NULL, "Pri chybe je out_params NULL");
 
         tok_buffer_destroy(&p.tb);
-        scanner_destroy(&sc);
         fclose(f);
     }
 }
@@ -200,7 +184,7 @@ int main(void)
     test_trailing_comma();
     test_syntax_errors_cleanup();
 
-    printf("Parse params testy: %d/%d kontrol prošlo\n",
-           checks_total - checks_failed, checks_total);
+    printf("Parse params testy: %d/%d kontrol prošlo\n", checks_total - checks_failed,
+           checks_total);
     return checks_failed == 0 ? 0 : 1;
 }

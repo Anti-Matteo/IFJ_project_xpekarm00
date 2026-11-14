@@ -18,24 +18,26 @@
 
 /*
 Překlad a spuštění:
-gcc -std=c11 -Wall -Wextra -g -Isrc tests/test_parser_args.c src/parser_lists.c src/parser_types.c src/token_buffer.c src/scanner.c src/ast.c -o tests/test_parser_args
+gcc -std=c11 -Wall -Wextra -g -Isrc tests/test_parser_args.c src/parser_lists.c src/parser_types.c
+src/token_buffer.c src/scanner.c src/ast.c -o tests/test_parser_args
 
 Valgrind:
-valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./tests/test_parser_args
+valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1
+./tests/test_parser_args
 */
 
 static int checks_total = 0;
 static int checks_failed = 0;
 
-#define CHECK(cond, msg)                                                      \
-    do                                                                        \
-    {                                                                         \
-        checks_total++;                                                       \
-        if (!(cond))                                                          \
-        {                                                                     \
-            checks_failed++;                                                  \
-            fprintf(stderr, "  FAIL %s:%d: %s\n", __FILE__, __LINE__, (msg)); \
-        }                                                                     \
+#define CHECK(cond, msg)                                                                           \
+    do                                                                                             \
+    {                                                                                              \
+        checks_total++;                                                                            \
+        if (!(cond))                                                                               \
+        {                                                                                          \
+            checks_failed++;                                                                       \
+            fprintf(stderr, "  FAIL %s:%d: %s\n", __FILE__, __LINE__, (msg));                      \
+        }                                                                                          \
     } while (0)
 
 static FILE *setup_input(const char *text)
@@ -74,8 +76,7 @@ static void print_single_arg(const ast_node_t *arg, size_t idx)
                arg->lit_string.string_value ? arg->lit_string.string_value : "<NULL>");
         break;
     case AST_ID:
-        printf("      [%zu] AST_ID         : %s\n", idx,
-               arg->id.name ? arg->id.name : "<NULL>");
+        printf("      [%zu] AST_ID         : %s\n", idx, arg->id.name ? arg->id.name : "<NULL>");
         break;
     default:
         printf("      [%zu] Jiný uzel (kind=%d)\n", idx, (int)arg->kind);
@@ -98,8 +99,8 @@ static void print_args_array(const char *label, const ast_node_array_t *args_arr
         }
 
         const ast_node_array_t *inner = &list_node->params_args_array.list_array;
-        printf("  Seznam #%zu (řádek %d, počet argumentů: %zu):\n",
-               i, list_node->row, inner->node_count);
+        printf("  Seznam #%zu (řádek %d, počet argumentů: %zu):\n", i, list_node->row,
+               inner->node_count);
 
         if (inner->node_count == 0)
         {
@@ -124,10 +125,8 @@ static void test_empty_args(void)
 {
     const char *input = "()";
     FILE *f = setup_input(input);
-    scanner sc;
-    scanner_init(&sc, f);
     parser_t p;
-    tok_buffer_init(&p.tb, &sc);
+    tok_buffer_init(&p.tb, f);
 
     ast_node_array_t args_array;
     ast_node_array_init(&args_array);
@@ -149,7 +148,6 @@ static void test_empty_args(void)
 
     ast_node_array_free(&args_array);
     tok_buffer_destroy(&p.tb);
-    scanner_destroy(&sc);
     fclose(f);
 }
 
@@ -158,10 +156,8 @@ static void test_multiple_args(void)
 {
     const char *input = "(42) (x, 3.14, \"ahoj\")";
     FILE *f = setup_input(input);
-    scanner sc;
-    scanner_init(&sc, f);
     parser_t p;
-    tok_buffer_init(&p.tb, &sc);
+    tok_buffer_init(&p.tb, f);
 
     ast_node_array_t args_array;
     ast_node_array_init(&args_array);
@@ -208,7 +204,6 @@ static void test_multiple_args(void)
 
     ast_node_array_free(&args_array);
     tok_buffer_destroy(&p.tb);
-    scanner_destroy(&sc);
     fclose(f);
 }
 
@@ -217,10 +212,8 @@ static void test_trailing_comma_args(void)
 {
     const char *input1 = "(10, \"test\",\n)";
     FILE *f1 = setup_input(input1);
-    scanner sc1;
-    scanner_init(&sc1, f1);
     parser_t p1;
-    tok_buffer_init(&p1.tb, &sc1);
+    tok_buffer_init(&p1.tb, f1);
 
     ast_node_array_t args1;
     ast_node_array_init(&args1);
@@ -235,15 +228,12 @@ static void test_trailing_comma_args(void)
 
     ast_node_array_free(&args1);
     tok_buffer_destroy(&p1.tb);
-    scanner_destroy(&sc1);
     fclose(f1);
 
     /* Neplatná koncová čárka bez odřádkování před ')' */
     FILE *f2 = setup_input("(10, )");
-    scanner sc2;
-    scanner_init(&sc2, f2);
     parser_t p2;
-    tok_buffer_init(&p2.tb, &sc2);
+    tok_buffer_init(&p2.tb, f2);
 
     ast_node_array_t args2;
     ast_node_array_init(&args2);
@@ -254,7 +244,6 @@ static void test_trailing_comma_args(void)
 
     ast_node_array_free(&args2);
     tok_buffer_destroy(&p2.tb);
-    scanner_destroy(&sc2);
     fclose(f2);
 }
 
@@ -273,23 +262,20 @@ static void test_syntax_errors_cleanup(void)
     for (size_t i = 0; i < sizeof(bad_inputs) / sizeof(bad_inputs[0]); i++)
     {
         FILE *f = setup_input(bad_inputs[i]);
-        scanner sc;
-        scanner_init(&sc, f);
         parser_t p;
-        tok_buffer_init(&p.tb, &sc);
+        tok_buffer_init(&p.tb, f);
 
         ast_node_array_t args;
         ast_node_array_init(&args);
 
         int rc = parse_args(&p, &args);
-        printf("  Vstup %-18s -> návratový kód: %d (očekáváno ERR_SYNTAX=%d)\n",
-               bad_inputs[i], rc, ERR_SYNTAX);
+        printf("  Vstup %-18s -> návratový kód: %d (očekáváno ERR_SYNTAX=%d)\n", bad_inputs[i], rc,
+               ERR_SYNTAX);
         CHECK(rc == ERR_SYNTAX, "Chybny vstup vraci ERR_SYNTAX");
         CHECK(args.node_count == 0, "Pri chybe se nic nepridalo do out_args");
 
         ast_node_array_free(&args);
         tok_buffer_destroy(&p.tb);
-        scanner_destroy(&sc);
         fclose(f);
     }
 }
@@ -302,7 +288,6 @@ int main(void)
     test_syntax_errors_cleanup();
 
     printf("\n----------------------------------------\n");
-    printf("Parse args testy: %d/%d kontrol prošlo\n",
-           checks_total - checks_failed, checks_total);
+    printf("Parse args testy: %d/%d kontrol prošlo\n", checks_total - checks_failed, checks_total);
     return checks_failed == 0 ? 0 : 1;
 }
