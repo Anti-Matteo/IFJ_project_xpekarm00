@@ -19,19 +19,21 @@
  * Obsahuje scanner, pole tokenů, index hlavy a počet tokenů v
  * bufferu.
  */
-typedef struct {
-  scanner sc;
-  token buf[TOKEN_BUFFER_CAP];
-  size_t head;
-  size_t count;
+typedef struct
+{
+    scanner sc;
+    token buf[TOKEN_BUFFER_CAP];
+    size_t head;
+    size_t count;
 } token_buffer;
 
 /**
  * @brief Struktura pro parser.
  * Obsahuje buffer tokenů.
  */
-struct parser {
-  token_buffer tb;
+struct parser
+{
+    token_buffer tb;
 };
 
 /**
@@ -87,8 +89,8 @@ char *tok_buffer_take_str(token_buffer *tb);
  * @param p Ukazatel na parser.
  * @param out_type Ukazatel na ukazatel, do kterého se uloží vytvořený AST uzel.
  * Při chybě je NULL
- * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném typu nebo
- * ERR_INTERNAL při chybě ve vytváření nového uzlu.
+ * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném typu, při lexikální chybě ERR_LEXICAL
+ * nebo ERR_INTERNAL při chybě ve vytváření nového uzlu.
  */
 int parse_type(parser_t *p, ast_node_t **out_type);
 
@@ -104,8 +106,10 @@ int parse_type(parser_t *p, ast_node_t **out_type);
  * a na konci úspěšně zkonzumuje i uzavírací závorku ')'.
  *
  * @param p Ukazatel na parser (obsahuje token buffer).
- * @param out_params Výstupní parametr, do kterého se uloží vytvořený uzel (při chybě se nastaví na NULL).
- * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi jinak ERR_INTERNAL.
+ * @param out_params Výstupní parametr, do kterého se uloží vytvořený uzel (při chybě se nastaví na
+ * NULL).
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi při lexikální chybě ERR_LEXICAL, jinak
+ * ERR_INTERNAL.
  */
 int parse_params(parser_t *p, ast_node_t **out_params);
 
@@ -120,8 +124,10 @@ int parse_params(parser_t *p, ast_node_t **out_params);
  * a na konci úspěšně zkonzumuje i uzavírací závorku ')'.
  *
  * @param p Ukazatel na parser (obsahuje token buffer).
- * @param out_args Ukazatel na inicializované pole uzlů. Při úspěchu se do něj přidá uzel AST_ARGS_PARAMS_ARRAY, při chybě zůstane pole nezměněno.
- * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi jiank ERR_INTERNAL.
+ * @param out_args Ukazatel na inicializované pole uzlů. Při úspěchu se do něj přidá uzel
+ * AST_ARGS_PARAMS_ARRAY, při chybě zůstane pole nezměněno.
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při chybné syntaxi, při lexikální chybě ERR_LEXICAL, jinak
+ * ERR_INTERNAL.
  */
 int parse_args(parser_t *p, ast_node_array_t *out_args);
 #endif // PARSER_INTERNAL_H
