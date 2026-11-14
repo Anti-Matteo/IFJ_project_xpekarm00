@@ -9,8 +9,9 @@
 #ifndef PARSER_INTERNAL_H
 #define PARSER_INTERNAL_H
 
-#include "scanner.h"
 #include "ast.h"
+#include "parser.h"
+#include "scanner.h"
 #define TOKEN_BUFFER_CAP 2
 
 /**
@@ -18,8 +19,7 @@
  * Obsahuje ukazatel na scanner, pole tokenů, index hlavy a počet tokenů v
  * bufferu.
  */
-typedef struct
-{
+typedef struct {
   scanner *sc;
   token buf[TOKEN_BUFFER_CAP];
   size_t head;
@@ -28,12 +28,12 @@ typedef struct
 
 /**
  * @brief Struktura pro parser.
- * Obsahuje ukazatel na buffer tokenů.
+ * Obsahuje buffer tokenů a scanner
  */
-typedef struct
-{
+struct parser {
   token_buffer tb;
-} parser_t;
+  scanner sc;
+};
 
 /**
  * @brief Inicializuje buffer tokenů.
@@ -53,11 +53,13 @@ void tok_buffer_destroy(token_buffer *tb);
  * Token je z bufferu pouze zapůjčený a jeho obsah (včetně ukazatele na řetězec)
  * platí pouze do dalšího zavolání tok_buffer_consume.
  * Řetězec z tokenu nikdy neuvolňuj (hrozí Double Free), pokud si ho chceš
- * ponechat pro AST, převezmi jeho vlastnictví výhradně přes tok_buffer_take_str.
+ * ponechat pro AST, převezmi jeho vlastnictví výhradně přes
+ * tok_buffer_take_str.
  * @param index Index tokenu v bufferu (0 = aktuální, 1 = další).
  * @param tb Ukazatel na buffer tokenů.
  * @param tok Ukazatel na token, do kterého se uloží načtený token.
- * @return ERR_OK při úspěchu, jinak chybový kód.
+ * @return ERR_OK při úspěchu, ERR_INTERNAL při indexu mimo kapacitu bufferu,
+ * jinak chybový kód.
  */
 int tok_buffer_peek(size_t index, token_buffer *tb, token *tok);
 
@@ -74,15 +76,19 @@ void tok_buffer_consume(token_buffer *tb);
  * AST.
  * @param tb Ukazatel na buffer tokenů.
  * @return Ukazatel na string s hodnotou tokenu, nebo NULL, když je buffer
- * prázdný.
+ * prázdný, když token není TOK_ID nebo TOK_STRING nebo byl jeho řetězec už
+ * převzat
  */
 char *tok_buffer_take_str(token_buffer *tb);
 
 /**
- * @brief Parsuje typ z token bufferu a vrací AST uzel typu AST_TYPE_NAMED. Při úspěchu je aktuální token v bufferu zkonzumován.
- * @param tb Ukazatel na buffer tokenů.
+ * @brief Parsuje typ z token bufferu a vrací AST uzel typu AST_TYPE_NAMED. Při
+ * úspěchu je aktuální token v bufferu zkonzumován.
+ * @param p Ukazatel na parser.
  * @param out_type Ukazatel na ukazatel, do kterého se uloží vytvořený AST uzel.
- * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném typu nebo ERR_INTERNAL při chybě ve vytváření nového uzlu.
+ * Při chybě je NULL
+ * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném typu nebo
+ * ERR_INTERNAL při chybě ve vytváření nového uzlu.
  */
 int parse_type(parser_t *p, ast_node_t **out_type);
 #endif // PARSER_INTERNAL_H
