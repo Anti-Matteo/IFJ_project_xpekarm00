@@ -155,7 +155,8 @@ int parse_params(parser_t *p, ast_node_t **out_params)
 }
 
 /**
- * @brief Temporary funkce pro AST parseru, která vezme hodnotu tokenu typu INT, DOUBLE, STRING nebo ID a vrací ji jako AST uzel.
+ * @brief Temporary funkce pro AST parseru, která vezme hodnotu tokenu typu INT, DOUBLE, STRING nebo
+ * ID a vrací ji jako AST uzel.
  * @param p Ukazatel na parser (obsahuje token buffer).
  * @param out_expr Ukazatel na ukazatel, do kterého se uloží vytvořený AST uzel.
  * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném tokenu nebo ERR_INTERNAL.
@@ -242,9 +243,10 @@ static int parse_expr_stub(parser_t *p, ast_node_t **out_expr)
     return ERR_OK;
 }
 
-int parse_args(parser_t *p, ast_node_array_t *out_args)
+int parse_args(parser_t *p, ast_node_t **out_args)
 {
     token tok;
+    *out_args = NULL;
 
     int result = tok_buffer_peek(0, &p->tb, &tok);
     if (result != ERR_OK)
@@ -274,12 +276,7 @@ int parse_args(parser_t *p, ast_node_array_t *out_args)
     if (tok.type == TOK_RPAR)
     {
         tok_buffer_consume(&p->tb);
-        if (!ast_node_array_add(out_args, args_arr_node))
-        {
-            ast_node_free(args_arr_node);
-            return ERR_INTERNAL;
-        }
-
+        *out_args = args_arr_node;
         return ERR_OK;
     }
 
@@ -344,10 +341,6 @@ int parse_args(parser_t *p, ast_node_array_t *out_args)
         }
     }
 
-    if (!ast_node_array_add(out_args, args_arr_node))
-    {
-        ast_node_free(args_arr_node);
-        return ERR_INTERNAL;
-    }
+    *out_args = args_arr_node;
     return ERR_OK;
 }

@@ -4,17 +4,8 @@
  *
  * Projekt: Implementace překladače imperativního jazyka IFJ26
  * Varianta: TRP-izp
+ * Autor: Šimon Špaček [xspaces00]
  */
-
-#include "ast.h"
-#include "scanner.h"
-#include "parser_internal.h"
-#include "errors.h"
-
-#include <inttypes.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 /*
 Překlad a spuštění:
@@ -25,6 +16,15 @@ Valgrind:
 valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1
 ./tests/test_parser_args
 */
+#include "ast.h"
+#include "errors.h"
+#include "parser_internal.h"
+#include "scanner.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 static int checks_total = 0;
 static int checks_failed = 0;
@@ -52,7 +52,7 @@ static FILE *setup_input(const char *text)
 }
 
 /* ------------------------------------------------------------------ */
-/* Pomocné funkce pro hezký výpis načtených seznamů argumentů          */
+/* Pomocné funkce pro hezký výpis načteného seznamu argumentů          */
 /* ------------------------------------------------------------------ */
 
 static void print_single_arg(const ast_node_t *arg, size_t idx)
@@ -78,40 +78,37 @@ static void print_single_arg(const ast_node_t *arg, size_t idx)
     case AST_ID:
         printf("      [%zu] AST_ID         : %s\n", idx, arg->id.name ? arg->id.name : "<NULL>");
         break;
+    case AST_UNIT_LIT:
+        printf("      [%zu] AST_UNIT_LIT   : ()\n", idx);
+        break;
     default:
         printf("      [%zu] Jiný uzel (kind=%d)\n", idx, (int)arg->kind);
         break;
     }
 }
 
-static void print_args_array(const char *label, const ast_node_array_t *args_array)
+static void print_args_node(const char *label, const ast_node_t *list_node)
 {
     printf("\n=== TEST: %s ===\n", label);
-    printf("  Počet seznamů argumentů v poli (out_args): %zu\n", args_array->node_count);
-
-    for (size_t i = 0; i < args_array->node_count; i++)
+    if (list_node == NULL || list_node->kind != AST_ARGS_PARAMS_ARRAY)
     {
-        const ast_node_t *list_node = args_array->data_items[i];
-        if (list_node == NULL || list_node->kind != AST_ARGS_PARAMS_ARRAY)
-        {
-            printf("  Seznam #%zu: <NEPLATNÝ UZEL>\n", i);
-            continue;
-        }
+        printf("  Uzel seznamu: <NEPLATNÝ NEBO NULL UZEL>\n");
+        return;
+    }
 
-        const ast_node_array_t *inner = &list_node->params_args_array.list_array;
-        printf("  Seznam #%zu (řádek %d, počet argumentů: %zu):\n", i, list_node->row,
-               inner->node_count);
+    const ast_node_array_t *inner = &list_node->params_args_array.list_array;
+    printf("  Uzel AST_ARGS_PARAMS_ARRAY (řádek %d, počet argumentů: %zu):\n", list_node->row,
+           inner->node_count);
 
-        if (inner->node_count == 0)
+    if (inner->node_count == 0)
+    {
+        printf("      (prázdný seznam)\n");
+    }
+    else
+    {
+        for (size_t j = 0; j < inner->node_count; j++)
         {
-            printf("      (prázdný seznam)\n");
-        }
-        else
-        {
-            for (size_t j = 0; j < inner->node_count; j++)
-            {
-                print_single_arg(inner->data_items[j], j);
-            }
+            print_single_arg(inner->data_items[j], j);
         }
     }
 }
@@ -128,47 +125,41 @@ static void test_empty_args(void)
     parser_t p;
     tok_buffer_init(&p.tb, f);
 
-    ast_node_array_t args_array;
-    ast_node_array_init(&args_array);
-
-    int rc = parse_args(&p, &args_array);
+    ast_node_t *args_node = NULL;
+    int rc = parse_args(&p, &args_node);
 
     CHECK(rc == ERR_OK, "(): vraci ERR_OK");
-    CHECK(args_array.node_count == 1, "(): do out_args pridan 1 uzel seznamu");
-    if (args_array.node_count == 1)
+    CHECK(args_node != NULL && args_node->kind == AST_ARGS_PARAMS_ARRAY,
+          "(): uzel je typu AST_ARGS_PARAMS_ARRAY");
+    if (args_node != NULL)
     {
-        ast_node_t *list_node = args_array.data_items[0];
-        CHECK(list_node != NULL && list_node->kind == AST_ARGS_PARAMS_ARRAY,
-              "(): uzel je typu AST_ARGS_PARAMS_ARRAY");
-        CHECK(list_node->params_args_array.list_array.node_count == 0,
+        CHECK(args_node->params_args_array.list_array.node_count == 0,
               "(): vnitrni list_array ma 0 prvku");
     }
 
-    print_args_array(input, &args_array);
+    print_args_node(input, args_node);
 
-    ast_node_array_free(&args_array);
+    ast_node_free(args_node);
     tok_buffer_destroy(&p.tb);
     fclose(f);
 }
 
-/* 2. Jeden a více argumentů (Int, Double, String, ID) + vícenásobné volání */
+/* 2. Jeden a více argumentů (Int, Double, String, ID, Unit) + vícenásobné volání za sebou */
 static void test_multiple_args(void)
 {
-    const char *input = "(42) (x, 3.14, \"ahoj\")";
+    const char *input = "(42) (x, 3.14, \"ahoj\", ())";
     FILE *f = setup_input(input);
     parser_t p;
     tok_buffer_init(&p.tb, f);
 
-    ast_node_array_t args_array;
-    ast_node_array_init(&args_array);
-
     /* První volání: (42) */
-    int rc = parse_args(&p, &args_array);
+    ast_node_t *args1 = NULL;
+    int rc = parse_args(&p, &args1);
     CHECK(rc == ERR_OK, "(42): vraci ERR_OK");
-    CHECK(args_array.node_count == 1, "(42): args_array ma 1 seznam");
-    if (args_array.node_count == 1)
+    CHECK(args1 != NULL && args1->kind == AST_ARGS_PARAMS_ARRAY, "(42): args1 neni NULL");
+    if (args1 != NULL)
     {
-        ast_node_array_t *list0 = &args_array.data_items[0]->params_args_array.list_array;
+        ast_node_array_t *list0 = &args1->params_args_array.list_array;
         CHECK(list0->node_count == 1, "(42): seznam ma 1 argument");
         if (list0->node_count == 1)
         {
@@ -177,16 +168,18 @@ static void test_multiple_args(void)
                   "(42): argument je AST_INT_LIT s hodnotou 42");
         }
     }
+    print_args_node("(42)", args1);
 
-    /* Druhé volání do téhož pole: (x, 3.14, "ahoj") */
-    rc = parse_args(&p, &args_array);
-    CHECK(rc == ERR_OK, "(x, 3.14, \"ahoj\"): vraci ERR_OK");
-    CHECK(args_array.node_count == 2, "args_array ma nyni 2 seznamy argumentu");
-    if (args_array.node_count == 2)
+    /* Druhé volání z téhož streamu: (x, 3.14, "ahoj", ()) */
+    ast_node_t *args2 = NULL;
+    rc = parse_args(&p, &args2);
+    CHECK(rc == ERR_OK, "(x, 3.14, \"ahoj\", ()): vraci ERR_OK");
+    CHECK(args2 != NULL && args2->kind == AST_ARGS_PARAMS_ARRAY, "args2 neni NULL");
+    if (args2 != NULL)
     {
-        ast_node_array_t *list1 = &args_array.data_items[1]->params_args_array.list_array;
-        CHECK(list1->node_count == 3, "Druhy seznam ma 3 argumenty");
-        if (list1->node_count == 3)
+        ast_node_array_t *list1 = &args2->params_args_array.list_array;
+        CHECK(list1->node_count == 4, "Druhy seznam ma 4 argumenty");
+        if (list1->node_count == 4)
         {
             CHECK(list1->data_items[0]->kind == AST_ID &&
                       strcmp(list1->data_items[0]->id.name, "x") == 0,
@@ -197,12 +190,13 @@ static void test_multiple_args(void)
             CHECK(list1->data_items[2]->kind == AST_STR_LIT &&
                       strcmp(list1->data_items[2]->lit_string.string_value, "ahoj") == 0,
                   "3. arg je AST_STR_LIT \"ahoj\"");
+            CHECK(list1->data_items[3]->kind == AST_UNIT_LIT, "4. arg je AST_UNIT_LIT ()");
         }
     }
+    print_args_node("(x, 3.14, \"ahoj\", ())", args2);
 
-    print_args_array(input, &args_array);
-
-    ast_node_array_free(&args_array);
+    ast_node_free(args1);
+    ast_node_free(args2);
     tok_buffer_destroy(&p.tb);
     fclose(f);
 }
@@ -215,18 +209,15 @@ static void test_trailing_comma_args(void)
     parser_t p1;
     tok_buffer_init(&p1.tb, f1);
 
-    ast_node_array_t args1;
-    ast_node_array_init(&args1);
-
+    ast_node_t *args1 = NULL;
     int rc = parse_args(&p1, &args1);
     CHECK(rc == ERR_OK, "Trailing comma s \\n: vraci ERR_OK");
-    CHECK(args1.node_count == 1 &&
-              args1.data_items[0]->params_args_array.list_array.node_count == 2,
+    CHECK(args1 != NULL && args1->params_args_array.list_array.node_count == 2,
           "Trailing comma s \\n: nacteny 2 argumenty");
 
-    print_args_array("(10, \"test\", \\n)", &args1);
+    print_args_node("(10, \"test\", \\n)", args1);
 
-    ast_node_array_free(&args1);
+    ast_node_free(args1);
     tok_buffer_destroy(&p1.tb);
     fclose(f1);
 
@@ -235,14 +226,11 @@ static void test_trailing_comma_args(void)
     parser_t p2;
     tok_buffer_init(&p2.tb, f2);
 
-    ast_node_array_t args2;
-    ast_node_array_init(&args2);
-
+    ast_node_t *args2 = (ast_node_t *)0x1; /* ověříme, že se při chybě vynuluje na NULL */
     rc = parse_args(&p2, &args2);
     CHECK(rc == ERR_SYNTAX, "Trailing comma bez \\n: vraci ERR_SYNTAX");
-    CHECK(args2.node_count == 0, "Trailing comma bez \\n: pole args2 zustalo prazdne");
+    CHECK(args2 == NULL, "Trailing comma bez \\n: out_args nastaven na NULL");
 
-    ast_node_array_free(&args2);
     tok_buffer_destroy(&p2.tb);
     fclose(f2);
 }
@@ -265,16 +253,13 @@ static void test_syntax_errors_cleanup(void)
         parser_t p;
         tok_buffer_init(&p.tb, f);
 
-        ast_node_array_t args;
-        ast_node_array_init(&args);
-
+        ast_node_t *args = (ast_node_t *)0x1;
         int rc = parse_args(&p, &args);
         printf("  Vstup %-18s -> návratový kód: %d (očekáváno ERR_SYNTAX=%d)\n", bad_inputs[i], rc,
                ERR_SYNTAX);
         CHECK(rc == ERR_SYNTAX, "Chybny vstup vraci ERR_SYNTAX");
-        CHECK(args.node_count == 0, "Pri chybe se nic nepridalo do out_args");
+        CHECK(args == NULL, "Pri chybe je out_args nastaven na NULL");
 
-        ast_node_array_free(&args);
         tok_buffer_destroy(&p.tb);
         fclose(f);
     }
