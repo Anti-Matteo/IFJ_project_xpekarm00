@@ -28,11 +28,6 @@ typedef enum
     SCAN_MAIN,
 } scanner_state;
 
-void scanner_set_nl_mode(scanner *sc, nl_mode nl_mode)
-{
-    sc->nl_mode = nl_mode;
-}
-
 void scanner_init(scanner *sc, FILE *file)
 {
     sc->file = file;
@@ -48,7 +43,6 @@ void scanner_init(scanner *sc, FILE *file)
         sc->indent_stack[0] = 0;
     }
     sc->indent_top = 0;
-    sc->nl_mode = NL_MAY;
     sc->seen_newline = false;
     sc->seen_newline_in_parens = false;
 }
@@ -87,23 +81,6 @@ static bool indent_push(scanner *sc, int indent)
 }
 
 /**
- * @brief Pomocná funkce pro uvolnění alokované hodnoty tokenu při chybě.
- */
-static void free_token_value(token *tok)
-{
-    if (tok->type == TOK_ID && tok->value.id_value != NULL)
-    {
-        free(tok->value.id_value);
-        tok->value.id_value = NULL;
-    }
-    else if (tok->type == TOK_STRING && tok->value.string_value != NULL)
-    {
-        free(tok->value.string_value);
-        tok->value.string_value = NULL;
-    }
-}
-
-/**
  * @brief Zkontroluje token a aktualizuje stav scanneru.
  * @param sc Ukazatel na scanner.
  * @param tok Ukazatel na token.
@@ -135,21 +112,6 @@ static int check_token(scanner *sc, token *tok)
     else if (sc->paren_depth > 0)
     {
         sc->seen_newline_in_parens = false;
-    }
-
-    if (sc->nl_mode == NL_MUST_NOT && sc->seen_newline)
-    {
-        free_token_value(tok);
-        return ERR_SYNTAX;
-    }
-
-    if (sc->nl_mode == NL_MUST && !sc->seen_newline)
-    {
-        if (tok->type != TOK_SEMI && tok->type != TOK_DEDENT && tok->type != TOK_EOF)
-        {
-            free_token_value(tok);
-            return ERR_SYNTAX;
-        }
     }
 
     if (tok->type != TOK_INDENT && tok->type != TOK_DEDENT)
@@ -481,7 +443,8 @@ int get_next_token(scanner *sc, token *tok)
         }
 
         c = fgetc(file);
-        tok->line = sc->line_count + 1; // line_count je indexován od 0, ale řádky jsou číslovány od 1
+        tok->line =
+            sc->line_count + 1; // line_count je indexován od 0, ale řádky jsou číslovány od 1
 
         switch (state)
         {
@@ -509,7 +472,7 @@ int get_next_token(scanner *sc, token *tok)
                 if (c == '0') // pokud je první znak nula, následující znak nesmí být číslo
                 {
                     int peek = fgetc(file);
-                    if (isdigit(peek))
+                    if (isdigit(peek) || peek == '_')
                     {
                         dstr_free(&str_buffer);
                         return ERR_LEXICAL;
