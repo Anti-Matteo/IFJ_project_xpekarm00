@@ -11,6 +11,8 @@
 #include "errors.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdbool.h>
 
 /** Vstavané funkcie zo špecifikácie (4). */
 static builtin_info_t builtins[] = {
@@ -18,31 +20,122 @@ static builtin_info_t builtins[] = {
 };
 
 // dekleracia funkcii ---------------------------------------------------
-// Pomocné funkcie
-static ast_node_array_t *first_list(ast_node_array_t *lists);
-static char *call_name(ast_node_t *call);
-static builtin_info_t *find_builtin(char *name);
+// Tabuľka viditeľných premenných
+static int add_var(generator_t *gen, char *name, int id, ast_builtin_t type);
+static gen_var_t *find_var(generator_t *gen, char *name);
+// Zisťovanie typov a konverzie
+static ast_builtin_t type_from_node(ast_node_t *type_node);
 static ast_builtin_t get_type(generator_t *gen, ast_node_t *node);
+static void convert_if_needed(ast_builtin_t target, ast_builtin_t value);
 // Operandy symb a ich výpis
 static void print_string(char *text);
 static void print_symb(symb_t *symb);
 static void push_symb(symb_t *symb);
 static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out);
 // Vstavané funkcie
+static builtin_info_t *find_builtin(char *name);
 static void gen_print(symb_t *value);
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args);
 // Volanie funkcii
+static ast_node_array_t *first_list(ast_node_array_t *lists);
+static char *call_name(ast_node_t *call);
 static int gen_call(generator_t *gen, ast_node_t *call);
 // Výrazy
 static int gen_expr(generator_t *gen, ast_node_t *expr);
-// Prikazy
 static int gen_expr_stmt(generator_t *gen, ast_node_t *expr);
+// Prikazy a bloky
+static int gen_var_def(generator_t *gen, ast_node_t *stmt);
 static int gen_statement(generator_t *gen, ast_node_t *stmt);
 static int gen_block(generator_t *gen, ast_node_t *block);
+// Funkcie a program
+static void declare_locals(generator_t *gen, ast_node_t *node);
 static int gen_function(generator_t *gen, ast_node_t *func);
 
 // -----------------------------------------------------------------------
 // Pomocné funkcie
+
+/**
+ * @brief Vráti vstavaný typ z typového uzla AST_TYPE_NAMED.
+ * @param type_node Typový uzol, môže byť NULL (typ nebol uvedený).
+ * @return Typ, alebo AST_BUILTIN_NONE, pokiaľ typ nebol uvedený.
+ */
+static ast_builtin_t type_from_node(ast_node_t *type_node)
+{
+    if (type_node == NULL || type_node->kind != AST_TYPE_NAMED)
+        return AST_BUILTIN_NONE;
+    return type_node->type_named.builtin;
+}
+
+/**
+ * @brief Pridá premennú na vrchol zasobníku viditeľných premenných.
+ *
+ * Keď je pole plné, zdvojnásobí jeho veľkosť (prázdne pole začína na 16).
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param name Meno premennej (vypožičané z AST, neuvoľňuje sa).
+ * @param id Číslo definície premennej.
+ * @param type Typ premennej.
+ * @return ERR_OK, alebo ERR_INTERNAL pri zlyhaní realloc.
+ */
+static int add_var(generator_t *gen, char *name, int id, ast_builtin_t type)
+{
+    if (gen->var_count == gen->var_capacity)
+    {
+        size_t new_capacity;
+        if (gen->var_capacity == 0)
+        {
+            new_capacity = 16;
+        }
+        else
+        {
+            new_capacity = gen->var_capacity * 2;
+        }
+
+        gen_var_t *new_vars = realloc(gen->vars, new_capacity * sizeof(gen_var_t));
+        if (new_vars == NULL)
+            return ERR_INTERNAL;
+
+        gen->vars = new_vars;
+        gen->var_capacity = new_capacity;
+    }
+
+    gen->vars[gen->var_count].name = name;
+    gen->vars[gen->var_count].id = id;
+    gen->vars[gen->var_count].type = type;
+    gen->var_count++;
+    return ERR_OK;
+}
+
+/**
+ * @brief Nájde viditeľnú premennú podľa mena.
+ *
+ * Hľadá od vrcholu zásobníku, takže nájde najvnútornejšiu definíciu.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param name Meno hľadanej premennej.
+ * @return Ukazovateľ na záznam, alebo NULL, pokiaľ premenná nie je viditeľná.
+ */
+static gen_var_t *find_var(generator_t *gen, char *name)
+{
+    for (size_t i = (gen->var_count); i > 0; i--)
+    {
+        if (strcmp(gen->vars[i - 1].name, name) == 0)
+            return &gen->vars[i - 1];
+    }
+    return NULL;
+}
+
+/**
+ * @brief Vypíše inštrukciu INT2FLOATS, pokiaľ je hodnota typu Int a na jej
+ *        mieste sa očakáva Double (1.3).
+ * @param target Typ, ktorý sa očakáva.
+ * @param value Typ hodnoty na vrchole dátového zásobníka.
+ */
+static void convert_if_needed(ast_builtin_t target, ast_builtin_t value)
+{
+    if (target == AST_BUILTIN_DOUBLE && value == AST_BUILTIN_INT)
+        printf("INT2FLOATS\n");
+}
 
 /**
  * @brief Vráti prvý zoznam parametrov alebo argumentov.
@@ -106,9 +199,7 @@ static builtin_info_t *find_builtin(char *name)
  */
 static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
 {
-    // gen todo
-    (void)gen;
-
+    gen_var_t *var;
     if (node->data_type != NULL && node->data_type->kind == AST_TYPE_NAMED)
         return node->data_type->type_named.builtin;
 
@@ -122,6 +213,11 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
         return AST_BUILTIN_STRING;
     case AST_UNIT_LIT:
         return AST_BUILTIN_UNIT;
+    case AST_ID:
+        var = find_var(gen, node->id.name);
+        if (var == NULL)
+            return AST_BUILTIN_NONE;
+        return var->type;
     default:
         return AST_BUILTIN_NONE;
         // TODO: AST_ID, AST_UNOP, AST_BINOP, AST_CALL, ...
@@ -171,7 +267,9 @@ static void print_symb(symb_t *symb)
     case SYMB_NIL:
         printf("nil@nil");
         break;
-        // TODO: SYMB_VAR
+    case SYMB_VAR:
+        printf("LF@%s$%d", symb->value.var.name, symb->value.var.id);
+        break;
     }
 }
 
@@ -196,7 +294,7 @@ static void push_symb(symb_t *symb)
 static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out)
 {
     out->type = get_type(gen, term);
-
+    gen_var_t *var;
     switch (term->kind)
     {
     case AST_INT_LIT:
@@ -214,9 +312,16 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out)
     case AST_UNIT_LIT:
         out->kind = SYMB_NIL;
         break;
+    case AST_ID:
+        var = find_var(gen, term->id.name);
+        if (var == NULL)
+            return ERR_INTERNAL;
+        out->kind = SYMB_VAR;
+        out->value.var.name = var->name;
+        out->value.var.id = var->id;
+        break;
     default:
         return ERR_INTERNAL;
-        // TODO: AST_ID, ...
     }
     return ERR_OK;
 }
@@ -332,6 +437,7 @@ static int gen_expr(generator_t *gen, ast_node_t *expr)
     case AST_DOUBLE_LIT:
     case AST_STR_LIT:
     case AST_UNIT_LIT:
+    case AST_ID:
         err = make_symb(gen, expr, &symb);
         if (err != ERR_OK)
             return err;
@@ -347,6 +453,73 @@ static int gen_expr(generator_t *gen, ast_node_t *expr)
 
 // ------------------------------------------------------------------------
 // Prikazy (2)
+
+/**
+ * @brief Definícia premennej val / var (2.2).
+ *
+ * Premenná je definovaná (DEFVAR) už na začiatku funkcie (declare_locals),
+ * tu sa iba naplní a pridá do tabuľky viditeľných premenných (zasobník).
+ * Do tabuľky sa pridá až po vyhodnotení inicializácie.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param stmt Uzol AST_VAL_DEF alebo AST_VAR_DEF.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_var_def(generator_t *gen, ast_node_t *stmt)
+{
+    char *name = stmt->shared_def.variable_name->id.name;
+    ast_node_t *value = stmt->shared_def.value;
+    ast_builtin_t var_type;
+    int id = gen->next_var_id;
+    gen->next_var_id++;
+
+    int err = gen_expr(gen, value);
+    if (err != ERR_OK)
+        return err;
+
+    ast_builtin_t value_type = get_type(gen, value);
+    if (stmt->shared_def.declared_type != NULL)
+        var_type = type_from_node(stmt->shared_def.declared_type);
+    else
+        var_type = value_type;
+
+    convert_if_needed(var_type, value_type);
+    printf("POPS LF@%s$%d\n", name, id);
+
+    return add_var(gen, name, id, var_type);
+}
+
+/**
+ * @brief Vypíše DEFVAR pre všetky lokálne premenné v podstrome.
+ *
+ * Všetky premenné funkcie sa definujú hneď na jej začiatku.
+ *
+ * Prechádza príkazy v rovnakom poradí ako generovanie (blok zhora nadol),
+ * takže premenné dostanú rovnaké id, aké im potom pridelí gen_var_def.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param node Uzol AST, v ktorom sa hľadajú definície premenných.
+ */
+static void declare_locals(generator_t *gen, ast_node_t *node)
+{
+    if (node == NULL)
+        return;
+    switch (node->kind)
+    {
+    case AST_BLOCK:
+        for (size_t i = 0; i < node->block.statements.node_count; i++)
+            declare_locals(gen, node->block.statements.data_items[i]);
+        break;
+    case AST_VAL_DEF:
+    case AST_VAR_DEF:
+        printf("DEFVAR LF@%s$%d\n", node->shared_def.variable_name->id.name, gen->next_var_id);
+        gen->next_var_id++;
+        break;
+    default:
+        // TODO: AST_IF, AST_WHILE
+        break;
+    }
+}
 
 /**
  * @brief Výraz alebo volanie ako samostatný príkaz, hodnota sa zahodí.
@@ -380,6 +553,11 @@ static int gen_statement(generator_t *gen, ast_node_t *stmt)
     {
     case AST_EXPR_STMT:
         return gen_expr_stmt(gen, stmt->expr_stmt.expression);
+    case AST_VAL_DEF:
+    case AST_VAR_DEF:
+        return gen_var_def(gen, stmt);
+    case AST_BLOCK:
+        return gen_block(gen, stmt);
     default:
         // TODO: assign, return, if, while, ...
         return gen_expr_stmt(gen, stmt);
@@ -391,6 +569,7 @@ static int gen_statement(generator_t *gen, ast_node_t *stmt)
  *
  * Ak uzol nie je AST_BLOCK ale jediný riadok, spracuje
  * sa ako blok s jediným príkazom.
+ * Po skončení Bloku sa zabudnú premenné.
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param block Ukazovateľ na uzol bloku v AST.
@@ -399,7 +578,7 @@ static int gen_statement(generator_t *gen, ast_node_t *stmt)
 static int gen_block(generator_t *gen, ast_node_t *block)
 {
     int err = ERR_OK;
-
+    size_t saved_count = gen->var_count;
     if (block == NULL)
         return ERR_INTERNAL;
     if (block->kind != AST_BLOCK)
@@ -416,6 +595,7 @@ static int gen_block(generator_t *gen, ast_node_t *block)
                 break;
         }
     }
+    gen->var_count = saved_count;
     return err;
 }
 
@@ -434,10 +614,15 @@ static int gen_function(generator_t *gen, ast_node_t *func)
     if (body == NULL)
         return ERR_INTERNAL;
     gen->current_func = func;
+    gen->var_count = 0;
     printf("LABEL $%s\n", name);
     printf("PUSHFRAME\n");
     printf("DEFVAR LF@$retval\n");
     printf("MOVE LF@$retval nil@nil\n");
+
+    gen->next_var_id = 1;
+    declare_locals(gen, body);
+    gen->next_var_id = 1;
 
     err = gen_block(gen, body);
     if (err != ERR_OK)
@@ -458,6 +643,11 @@ int generate_code(ast_node_t *program)
         return ERR_INTERNAL;
     gen.program = program;
     gen.current_func = NULL;
+
+    gen.vars = NULL;
+    gen.var_count = 0;
+    gen.var_capacity = 0;
+    gen.next_var_id = 1;
     // hladanie main
     for (size_t i = 0; i < program->program.body.node_count; i++)
     {
@@ -484,5 +674,6 @@ int generate_code(ast_node_t *program)
                 break;
         }
     }
+    free(gen.vars);
     return err;
 }

@@ -15,12 +15,13 @@
 #include <stdint.h>
 
 /**
- * @brief Druh operandu symb instrukce IFJcode26 (spec 7.4).
+ * @brief Druh operandu symb instrukce IFJcode26 (7.4).
  *
  * Operand určuje, ktorá vetva union v symb_t je platná.
  */
 typedef enum
 {
+    SYMB_VAR,    /**< premenná LF@meno$id */
     SYMB_INT,    /**< konštanta int@... */
     SYMB_FLOAT,  /**< konštanta float@... */
     SYMB_STRING, /**< konštanta string@... */
@@ -41,11 +42,30 @@ typedef struct
 
     union
     {
+        struct
+        {
+            char *name;     /**< meno premennej v zdrojovom kóde */
+            int id;         /**< číslo definície, 0 = parameter funkcie */
+        } var;              /**< hodnota pre SYMB_VAR */
         int64_t int_value;  /**< hodnota pre SYMB_INT */
         double float_value; /**< hodnota pre SYMB_FLOAT */
         char *string_value; /**< hodnota pre SYMB_STRING */
     } value;
 } symb_t;
+
+/**
+ * @brief Záznam o jednej viditeľnej premennej.
+ *
+ * Premenná zo zdroja sa v cieľovom kóde volá LF@meno$id. Každá definícia
+ * premennej dostane v rámci funkcie iné id, takže všetky premenné
+ * (2.2) majú v cieľovom kóde rôzne mená.
+ */
+typedef struct
+{
+    char *name;         /**< meno v zdrojovom kóde (vypožičané z AST) */
+    int id;             /**< číslo definície, 0 = parameter funkcie */
+    ast_builtin_t type; /**< typ premennej */
+} gen_var_t;
 
 /**
  * @brief Vstavané funkcie jazyka IFJ26 (4).
@@ -68,11 +88,20 @@ typedef struct
 
 /**
  * @brief Stav generátoru počas prechodu AST.
+ *
+ * Pole vars funguje ako zásobník: pri vstupe do bloku si generátor
+ * zapamätá var_count a pri výstupe ho vráti späť, tým zabudne premenné
+ * definované v bloku. Premenné sa hľadajú od konca poľa, takže sa vždy
+ * nájde tá najvnútornejšia.
  */
 typedef struct
 {
     ast_node_t *program;      /**< koren ast_program */
     ast_node_t *current_func; /**< prave generovana funkcia (AST_FUNC_DEF) */
+    gen_var_t *vars;          /**< práve viditeľné premenné */
+    size_t var_count;         /**< počet platných záznamov vo vars */
+    size_t var_capacity;      /**< počet záznamov, pre ktoré je miesto */
+    int next_var_id;          /**< id pre ďalšiu definíciu premennej */
 } generator_t;
 
 /**
@@ -81,7 +110,8 @@ typedef struct
  * Kód vypisuje na štandardný výstup.
  *
  * @param program Koreň AST typu AST_PROGRAM.
- * @return ERR_OK pri úspechu, ERR_INTERNAL pri AST, ktoré neodpovedá základnému zadaniu.
+ * @return ERR_OK pri úspechu, ERR_INTERNAL pri chybe alokácie
+ * alebo AST, ktoré neodpovedá zadaniu.
  */
 int generate_code(ast_node_t *program);
 #endif // GENERATOR_H
