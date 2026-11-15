@@ -43,6 +43,8 @@ static int gen_call(generator_t *gen, ast_node_t *call);
 // Výrazy
 static int gen_expr(generator_t *gen, ast_node_t *expr);
 static int gen_expr_stmt(generator_t *gen, ast_node_t *expr);
+static int gen_unop(generator_t *gen, ast_node_t *expr);
+static int gen_binop(generator_t *gen, ast_node_t *expr);
 // Prikazy a bloky
 static int gen_var_def(generator_t *gen, ast_node_t *stmt);
 static int gen_statement(generator_t *gen, ast_node_t *stmt);
@@ -143,6 +145,8 @@ static ast_builtin_t type_from_node(ast_node_t *type_node)
 static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
 {
     gen_var_t *var;
+    ast_builtin_t left;
+    ast_builtin_t right;
     if (node->data_type != NULL && node->data_type->kind == AST_TYPE_NAMED)
         return node->data_type->type_named.builtin;
 
@@ -161,9 +165,17 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
         if (var == NULL)
             return AST_BUILTIN_NONE;
         return var->type;
+    case AST_UNOP: // typ nemení, iba sa aplikuje na operand
+        return get_type(gen, node->unop.operand);
+    case AST_BINOP: // ak jeden double, tak výsledok double
+        left = get_type(gen, node->binop.left_operand);
+        right = get_type(gen, node->binop.right_operand);
+        if (left == AST_BUILTIN_DOUBLE || right == AST_BUILTIN_DOUBLE)
+            return AST_BUILTIN_DOUBLE;
+        return left;
     default:
         return AST_BUILTIN_NONE;
-        // TODO: AST_ID, AST_UNOP, AST_BINOP, AST_CALL, ...
+        // TODO AST_CALL, ...
     }
 }
 
@@ -452,8 +464,11 @@ static int gen_expr(generator_t *gen, ast_node_t *expr)
         return ERR_OK;
     case AST_CALL:
         return gen_call(gen, expr);
+    case AST_UNOP:
+        return gen_unop(gen, expr);
+    case AST_BINOP:
+        return gen_binop(gen, expr);
     default:
-        // TODO: unop, binop, id, ...
         return ERR_INTERNAL;
     }
 }
@@ -473,6 +488,136 @@ static int gen_expr_stmt(generator_t *gen, ast_node_t *expr)
         return err;
 
     printf("POPS GF@$tmp1\n");
+    return ERR_OK;
+}
+
+/**
+ * @brief Unárne operátory - a +.
+ *
+ * Negácia sa počíta vynásobením -1.
+ * Unárne + hodnotu nemení.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param expr Uzol AST_UNOP.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_unop(generator_t *gen, ast_node_t *expr)
+{
+    ast_node_t *operand = expr->unop.operand;
+
+    int err = gen_expr(gen, operand);
+    if (err != ERR_OK)
+        return err;
+
+    switch (expr->unop.unop_kind)
+    {
+    case AST_UOP_NEG:
+        if (get_type(gen, operand) == AST_BUILTIN_DOUBLE)
+            printf("PUSHS float@%a\n", -1.0);
+        else
+            printf("PUSHS int@-1\n");
+        printf("MULS\n");
+        break;
+    case AST_UOP_PLUS:
+        // useless :D
+        break;
+    default:
+        // ! (5.2)
+        return ERR_INTERNAL;
+    }
+    return ERR_OK;
+}
+
+/**
+ * @brief Binárne aritmetické operátory a konkatenácia.
+ *
+ * Ak je jeden operand Double a druhý Int, Int sa prevedie na Double.
+ * Delenie dvoch Int je celočíselné (IDIVS, zaokrúhľuje k nule), inak desatinné (DIVS).
+ * Operátor + nad String je konkatenácia, operandy sa presunú do GF@$tmp1 a GF@$tmp2.
+ * Operátory <=, >= a != sa skaldajú z opačnej relácie a NOTS
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param expr Uzol AST_BINOP.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_binop(generator_t *gen, ast_node_t *expr)
+{
+    ast_node_t *left = expr->binop.left_operand;
+    ast_node_t *right = expr->binop.right_operand;
+    ast_builtin_t left_type = get_type(gen, left);
+    ast_builtin_t right_type = get_type(gen, right);
+    bool use_double = (left_type == AST_BUILTIN_DOUBLE || right_type == AST_BUILTIN_DOUBLE);
+
+    int err = gen_expr(gen, left);
+    if (err != ERR_OK)
+        return err;
+    if (use_double)
+        convert_if_needed(AST_BUILTIN_DOUBLE, left_type);
+
+    err = gen_expr(gen, right);
+    if (err != ERR_OK)
+        return err;
+    if (use_double)
+        convert_if_needed(AST_BUILTIN_DOUBLE, right_type);
+
+    switch (expr->binop.binop_operator)
+    {
+    case AST_OP_ADD:
+        if (left_type == AST_BUILTIN_STRING)
+        {
+            printf("POPS GF@$tmp2\n");
+            printf("POPS GF@$tmp1\n");
+            printf("CONCAT GF@$tmp1 GF@$tmp1 GF@$tmp2\n");
+            printf("PUSHS GF@$tmp1\n");
+        }
+        else
+        {
+            printf("ADDS\n");
+        }
+        break;
+    case AST_OP_SUB:
+        printf("SUBS\n");
+        break;
+    case AST_OP_MUL:
+        printf("MULS\n");
+        break;
+    case AST_OP_DIV:
+        if (use_double)
+            printf("DIVS\n");
+        else
+            printf("IDIVS\n");
+        break;
+    case AST_OP_LT:
+        // a < b
+        printf("LTS\n");
+        break;
+    case AST_OP_LE:
+        // a <= b <=> !(a > b)
+        printf("GTS\n");
+        printf("NOTS\n");
+        break;
+    case AST_OP_GT:
+        // a > b
+        printf("GTS\n");
+        break;
+    case AST_OP_GE:
+        // a >= b <=> !(a < b)
+        printf("LTS\n");
+        printf("NOTS\n");
+        break;
+    case AST_OP_EQ:
+        // a == b
+        printf("EQS\n");
+        break;
+    case AST_OP_NEQ:
+        // a != b <=> !(a == b)
+        printf("EQS\n");
+        printf("NOTS\n");
+        break;
+    default:
+        // TODO (&&, ||, ++)
+        return ERR_INTERNAL;
+    }
     return ERR_OK;
 }
 
@@ -672,6 +817,7 @@ int generate_code(ast_node_t *program)
     // zaciatok programu
     printf(".IFJcode26\n");
     printf("DEFVAR GF@$tmp1\n");
+    printf("DEFVAR GF@$tmp2\n");
     printf("CREATEFRAME\n");
     printf("CALL $%s\n", main_func->func_def.func_name->id.name);
     printf("EXIT int@0\n");
