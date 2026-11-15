@@ -52,19 +52,8 @@ static void declare_locals(generator_t *gen, ast_node_t *node);
 static int gen_function(generator_t *gen, ast_node_t *func);
 
 // -----------------------------------------------------------------------
-// Pomocné funkcie
-
-/**
- * @brief Vráti vstavaný typ z typového uzla AST_TYPE_NAMED.
- * @param type_node Typový uzol, môže byť NULL (typ nebol uvedený).
- * @return Typ, alebo AST_BUILTIN_NONE, pokiaľ typ nebol uvedený.
- */
-static ast_builtin_t type_from_node(ast_node_t *type_node)
-{
-    if (type_node == NULL || type_node->kind != AST_TYPE_NAMED)
-        return AST_BUILTIN_NONE;
-    return type_node->type_named.builtin;
-}
+// Tabuľka viditeľných premenných
+// -----------------------------------------------------------------------
 
 /**
  * @brief Pridá premennú na vrchol zasobníku viditeľných premenných.
@@ -125,66 +114,20 @@ static gen_var_t *find_var(generator_t *gen, char *name)
     return NULL;
 }
 
-/**
- * @brief Vypíše inštrukciu INT2FLOATS, pokiaľ je hodnota typu Int a na jej
- *        mieste sa očakáva Double (1.3).
- * @param target Typ, ktorý sa očakáva.
- * @param value Typ hodnoty na vrchole dátového zásobníka.
- */
-static void convert_if_needed(ast_builtin_t target, ast_builtin_t value)
-{
-    if (target == AST_BUILTIN_DOUBLE && value == AST_BUILTIN_INT)
-        printf("INT2FLOATS\n");
-}
+// -----------------------------------------------------------------------
+// Zisťovanie typov a konverzie
+// -----------------------------------------------------------------------
 
 /**
- * @brief Vráti prvý zoznam parametrov alebo argumentov.
- *
- * Definícia funkcie aj volanie majú v AST pole zoznamov (uzly
- * AST_ARGS_PARAMS_ARRAY). V základnom zadaní je zoznam vždy práve jeden.
- *
- * @param lists Pole zoznamov z uzla AST_FUNC_DEF alebo AST_CALL.
- * @return Ukazovateľ na pole prvkov zoznamu, alebo NULL, pokiaľ zoznam chýba.
+ * @brief Vráti vstavaný typ z typového uzla AST_TYPE_NAMED.
+ * @param type_node Typový uzol, môže byť NULL (typ nebol uvedený).
+ * @return Typ, alebo AST_BUILTIN_NONE, pokiaľ typ nebol uvedený.
  */
-static ast_node_array_t *first_list(ast_node_array_t *lists)
+static ast_builtin_t type_from_node(ast_node_t *type_node)
 {
-    if (lists->node_count == 0)
-        return NULL;
-
-    ast_node_t *list = lists->data_items[0];
-    if (list == NULL || list->kind != AST_ARGS_PARAMS_ARRAY)
-        return NULL;
-    return &list->params_args_array.list_array;
-}
-
-/**
- * @brief Vráti meno volanej funkcie, alebo NULL, pokiaľ volaný výraz nie je
- *        identifikátor.
- * @param call Ukazovateľ na uzol AST predstavujúci volanie funkcie.
- * @return Ukazovateľ na reťazec s menom funkcie, alebo NULL.
- */
-static char *call_name(ast_node_t *call)
-{
-    ast_node_t *called = call->call.called_expression;
-    if (called == NULL || called->kind != AST_ID)
-        return NULL;
-    return called->id.name;
-}
-
-/**
- * @brief Nájde vstavanú funkciu podľa mena.
- * @param name Názov hľadanej vstavanej funkcie.
- * @return Ukazovateľ na popis funkcie, alebo NULL, pokiaľ to nie je vstavaná funkcia.
- */
-static builtin_info_t *find_builtin(char *name)
-{
-    size_t builtin_count = sizeof(builtins) / sizeof(builtins[0]);
-    for (size_t i = 0; i < builtin_count; i++)
-    {
-        if (strcmp(builtins[i].name, name) == 0)
-            return &builtins[i];
-    }
-    return NULL;
+    if (type_node == NULL || type_node->kind != AST_TYPE_NAMED)
+        return AST_BUILTIN_NONE;
+    return type_node->type_named.builtin;
 }
 
 /**
@@ -224,8 +167,21 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
     }
 }
 
+/**
+ * @brief Vypíše inštrukciu INT2FLOATS, pokiaľ je hodnota typu Int a na jej
+ *        mieste sa očakáva Double (1.3).
+ * @param target Typ, ktorý sa očakáva.
+ * @param value Typ hodnoty na vrchole dátového zásobníka.
+ */
+static void convert_if_needed(ast_builtin_t target, ast_builtin_t value)
+{
+    if (target == AST_BUILTIN_DOUBLE && value == AST_BUILTIN_INT)
+        printf("INT2FLOATS\n");
+}
+
 // -----------------------------------------------------------------------
 // Operandy symb a ich výpis
+// -----------------------------------------------------------------------
 
 /**
  * @brief Vypíše reťazec v tvare pre konštantu string@ (7.3).
@@ -326,9 +282,25 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out)
     return ERR_OK;
 }
 
-// ------------------------------------------------------------------------
-// Vstavané funkcie (4)
-// Každá nechá svoj výsledok na vrchole dátového zásobníka.
+// -----------------------------------------------------------------------
+// Vstavané funkcie
+// -----------------------------------------------------------------------
+
+/**
+ * @brief Nájde vstavanú funkciu podľa mena.
+ * @param name Názov hľadanej vstavanej funkcie.
+ * @return Ukazovateľ na popis funkcie, alebo NULL, pokiaľ to nie je vstavaná funkcia.
+ */
+static builtin_info_t *find_builtin(char *name)
+{
+    size_t builtin_count = sizeof(builtins) / sizeof(builtins[0]);
+    for (size_t i = 0; i < builtin_count; i++)
+    {
+        if (strcmp(builtins[i].name, name) == 0)
+            return &builtins[i];
+    }
+    return NULL;
+}
 
 /**
  * @brief print(value): Unit
@@ -386,8 +358,43 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
     return ERR_OK;
 }
 
-// ------------------------------------------------------------------------
+// -----------------------------------------------------------------------
 // Volanie funkcii
+// -----------------------------------------------------------------------
+
+/**
+ * @brief Vráti prvý zoznam parametrov alebo argumentov.
+ *
+ * Definícia funkcie aj volanie majú v AST pole zoznamov (uzly
+ * AST_ARGS_PARAMS_ARRAY). V základnom zadaní je zoznam vždy práve jeden.
+ *
+ * @param lists Pole zoznamov z uzla AST_FUNC_DEF alebo AST_CALL.
+ * @return Ukazovateľ na pole prvkov zoznamu, alebo NULL, pokiaľ zoznam chýba.
+ */
+static ast_node_array_t *first_list(ast_node_array_t *lists)
+{
+    if (lists->node_count == 0)
+        return NULL;
+
+    ast_node_t *list = lists->data_items[0];
+    if (list == NULL || list->kind != AST_ARGS_PARAMS_ARRAY)
+        return NULL;
+    return &list->params_args_array.list_array;
+}
+
+/**
+ * @brief Vráti meno volanej funkcie, alebo NULL, pokiaľ volaný výraz nie je
+ *        identifikátor.
+ * @param call Ukazovateľ na uzol AST predstavujúci volanie funkcie.
+ * @return Ukazovateľ na reťazec s menom funkcie, alebo NULL.
+ */
+static char *call_name(ast_node_t *call)
+{
+    ast_node_t *called = call->call.called_expression;
+    if (called == NULL || called->kind != AST_ID)
+        return NULL;
+    return called->id.name;
+}
 
 /**
  * @brief Vygeneruje volanie funkcie (vstavanej / užívateľskej).
@@ -413,9 +420,9 @@ static int gen_call(generator_t *gen, ast_node_t *call)
     return ERR_INTERNAL;
 }
 
-// ------------------------------------------------------------------------
-// Výrazy (3)
-// Výsledok každého výrazu zostane na vrchole dátového zásobníka.
+// -----------------------------------------------------------------------
+// Výrazy
+// -----------------------------------------------------------------------
 
 /**
  * @brief Vygeneruje výraz, jeho hodnota zostane na dátovom zásobníku.
@@ -451,8 +458,27 @@ static int gen_expr(generator_t *gen, ast_node_t *expr)
     }
 }
 
-// ------------------------------------------------------------------------
-// Prikazy (2)
+/**
+ * @brief Výraz alebo volanie ako samostatný príkaz, hodnota sa zahodí.
+ *
+ * Napr. volanie funkcie, ktorej návratovú hodnotu nikde nepriradzujeme, alebo osamelý výraz.
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param expr Ukazovateľ na uzol výrazu v AST.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_expr_stmt(generator_t *gen, ast_node_t *expr)
+{
+    int err = gen_expr(gen, expr);
+    if (err != ERR_OK)
+        return err;
+
+    printf("POPS GF@$tmp1\n");
+    return ERR_OK;
+}
+
+// -----------------------------------------------------------------------
+// Prikazy a bloky
+// -----------------------------------------------------------------------
 
 /**
  * @brief Definícia premennej val / var (2.2).
@@ -487,56 +513,6 @@ static int gen_var_def(generator_t *gen, ast_node_t *stmt)
     printf("POPS LF@%s$%d\n", name, id);
 
     return add_var(gen, name, id, var_type);
-}
-
-/**
- * @brief Vypíše DEFVAR pre všetky lokálne premenné v podstrome.
- *
- * Všetky premenné funkcie sa definujú hneď na jej začiatku.
- *
- * Prechádza príkazy v rovnakom poradí ako generovanie (blok zhora nadol),
- * takže premenné dostanú rovnaké id, aké im potom pridelí gen_var_def.
- *
- * @param gen Ukazovateľ na aktuálny stav generátora.
- * @param node Uzol AST, v ktorom sa hľadajú definície premenných.
- */
-static void declare_locals(generator_t *gen, ast_node_t *node)
-{
-    if (node == NULL)
-        return;
-    switch (node->kind)
-    {
-    case AST_BLOCK:
-        for (size_t i = 0; i < node->block.statements.node_count; i++)
-            declare_locals(gen, node->block.statements.data_items[i]);
-        break;
-    case AST_VAL_DEF:
-    case AST_VAR_DEF:
-        printf("DEFVAR LF@%s$%d\n", node->shared_def.variable_name->id.name, gen->next_var_id);
-        gen->next_var_id++;
-        break;
-    default:
-        // TODO: AST_IF, AST_WHILE
-        break;
-    }
-}
-
-/**
- * @brief Výraz alebo volanie ako samostatný príkaz, hodnota sa zahodí.
- *
- * Napr. volanie funkcie, ktorej návratovú hodnotu nikde nepriradzujeme, alebo osamelý výraz.
- * @param gen Ukazovateľ na aktuálny stav generátora.
- * @param expr Ukazovateľ na uzol výrazu v AST.
- * @return ERR_OK, alebo ERR_INTERNAL.
- */
-static int gen_expr_stmt(generator_t *gen, ast_node_t *expr)
-{
-    int err = gen_expr(gen, expr);
-    if (err != ERR_OK)
-        return err;
-
-    printf("POPS GF@$tmp1\n");
-    return ERR_OK;
 }
 
 /**
@@ -597,6 +573,42 @@ static int gen_block(generator_t *gen, ast_node_t *block)
     }
     gen->var_count = saved_count;
     return err;
+}
+
+// -----------------------------------------------------------------------
+// Funkcie a program
+// -----------------------------------------------------------------------
+
+/**
+ * @brief Vypíše DEFVAR pre všetky lokálne premenné v podstrome.
+ *
+ * Všetky premenné funkcie sa definujú hneď na jej začiatku.
+ *
+ * Prechádza príkazy v rovnakom poradí ako generovanie (blok zhora nadol),
+ * takže premenné dostanú rovnaké id, aké im potom pridelí gen_var_def.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param node Uzol AST, v ktorom sa hľadajú definície premenných.
+ */
+static void declare_locals(generator_t *gen, ast_node_t *node)
+{
+    if (node == NULL)
+        return;
+    switch (node->kind)
+    {
+    case AST_BLOCK:
+        for (size_t i = 0; i < node->block.statements.node_count; i++)
+            declare_locals(gen, node->block.statements.data_items[i]);
+        break;
+    case AST_VAL_DEF:
+    case AST_VAR_DEF:
+        printf("DEFVAR LF@%s$%d\n", node->shared_def.variable_name->id.name, gen->next_var_id);
+        gen->next_var_id++;
+        break;
+    default:
+        // TODO: AST_IF, AST_WHILE
+        break;
+    }
 }
 
 /**
