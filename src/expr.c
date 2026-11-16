@@ -12,6 +12,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 /** @brief Počáteční kapacita zásobníku (počet položek) */
 #define EXPR_STACK_INITIAL_CAPACITY 16
@@ -178,4 +179,60 @@ static stack_item_t stack_pop(expr_stack_t *st)
 
     st->len--;
     return st->items[st->len];
+}
+
+/**
+ * @brief Najde nejvyšší terminál na zásobníku.
+ *
+ * @param st Zásobník (nesmí být NULL, musí být inicializovaný).
+ * @return Index nejvyššího terminálu.
+ */
+static size_t stack_top_term(const expr_stack_t *st)
+{
+    assert(st != NULL);
+    assert(st->len > 0);
+
+    for (size_t i = st->len; i > 0; i--)
+    {
+        if (st->items[i - 1].kind == ITEM_TERM)
+        {
+            return i - 1;
+        }
+    }
+
+    assert(false && "na dně zásobníku chybí $");
+    return 0;
+}
+
+/**
+ * @brief Vloží značku začátku handle (`<`) na index `after + 1`.
+ *
+ * Položky nad `after` se posunou o jedno místo výš. Používá se při shiftu,
+ * kdy se značka vkládá nad nejvyšší terminál a pod případné neterminály.
+ *
+ * @param st Zásobník (nesmí být NULL).
+ * @param after Index položky, nad kterou se značka vloží (`after < st->len`).
+ * @return true Pokud byla značka vložena.
+ * @return false Při selhání alokace, zásobník je pak beze změny.
+ */
+static bool stack_insert_mark(expr_stack_t *st, size_t after)
+{
+    assert(st != NULL);
+    assert(after < st->len);
+
+    size_t insert_at = after + 1;
+
+    /* Přidej na vrchol položku navíc, tím vznikne místo (případně se pole zvětší). */
+    stack_item_t mark = {.kind = ITEM_MARK};
+    if (!stack_push(st, mark))
+    {
+        return false;
+    }
+
+    /* Posuň položky od insert_at o jedno místo výš. */
+    size_t moved_count = st->len - 1 - insert_at;
+    memmove(&st->items[insert_at + 1], &st->items[insert_at], moved_count * sizeof *st->items);
+
+    st->items[insert_at] = mark;
+    return true;
 }
