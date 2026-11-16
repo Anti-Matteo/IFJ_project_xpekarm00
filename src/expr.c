@@ -9,6 +9,7 @@
 
 #include "expr.h"
 #include "parser_internal.h"
+#include "errors.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -280,4 +281,114 @@ static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
     default:
         return PS_END;
     }
+}
+
+/**
+ * @brief Vytvoří list AST z tokenu literálu nebo identifikátoru.
+ *
+ * Uzel se vytvoří dřív, než se z tokenu převezme řetězec, takže při selhání
+ * alokace zůstane token beze změny.
+ *
+ * @param p Parser, token musí být aktuální token v bufferu (nesmí být NULL).
+ * @param tok Aktuální token typu TOK_ID, TOK_INT, TOK_DOUBLE nebo TOK_STRING.
+ * @param out Výstup, při chybě NULL. Při úspěchu list patří volajícímu.
+ * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace nebo když
+ *         token řetězec nemá.
+ */
+static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
+{
+    assert(p != NULL);
+    assert(tok != NULL);
+    assert(out != NULL);
+
+    *out = NULL;
+
+    ast_kind_t kind = AST_ID;
+    switch (tok->type)
+    {
+    case TOK_INT:
+        kind = AST_INT_LIT;
+        break;
+    case TOK_DOUBLE:
+        kind = AST_DOUBLE_LIT;
+        break;
+    case TOK_STRING:
+        kind = AST_STR_LIT;
+        break;
+    default:
+        assert(tok->type == TOK_ID);
+        break;
+    }
+
+    ast_node_t *node = ast_node_create(tok->line, 0, kind);
+    if (node == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
+    if (kind == AST_INT_LIT)
+    {
+        node->lit_int.int_num = tok->value.int_value;
+    }
+    else if (kind == AST_DOUBLE_LIT)
+    {
+        node->lit_double.double_num = tok->value.double_value;
+    }
+    else
+    {
+        char *str = tok_buffer_take_str(&p->tb);
+        if (str == NULL)
+        {
+            ast_node_free(node);
+            return ERR_INTERNAL;
+        }
+        if (kind == AST_STR_LIT)
+        {
+            node->lit_string.string_value = str;
+        }
+        else
+        {
+            node->id.name = str;
+        }
+    }
+
+    *out = node;
+    return ERR_OK;
+}
+
+/**
+ * @brief Uloží aktuální token na zásobník a zkonzumuje ho.
+ *
+ * Při chybě zůstane zásobník beze změny a token se nekonzumuje. Řetězec
+ * z tokenu už ale může být převzatý, takže po chybě se z bufferu nečte dál.
+ *
+ * @param p Parser, token musí být aktuální token v bufferu (nesmí být NULL).
+ * @param st Zásobník (nesmí být NULL).
+ * @param tok Aktuální token (nesmí být NULL).
+ * @param sym Třída tokenu z token_to_sym, zatím jen `PS_ID`.
+ * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace.
+ */
+static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym)
+{
+    assert(p != NULL);
+    assert(st != NULL);
+    assert(tok != NULL);
+    assert(sym == PS_ID);
+
+    stack_item_t item = {.kind = ITEM_TERM, .sym = sym, .tok = tok->type, .row = tok->line};
+
+    int rc = make_leaf(p, tok, &item.node);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    if (!stack_push(st, item))
+    {
+        ast_node_free(item.node);
+        return ERR_INTERNAL;
+    }
+
+    tok_buffer_consume(&p->tb);
+    return ERR_OK;
 }
