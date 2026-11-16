@@ -28,6 +28,7 @@ static ast_builtin_t type_from_node(ast_node_t *type_node);
 static ast_builtin_t get_type(generator_t *gen, ast_node_t *node);
 static void convert_if_needed(ast_builtin_t target, ast_builtin_t value);
 static bool is_relational(ast_binop_t op);
+static ast_builtin_t call_return_type(generator_t *gen, ast_node_t *call);
 // Návestia
 static char *func_name(generator_t *gen);
 static int new_label(generator_t *gen);
@@ -44,6 +45,8 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
 static ast_node_array_t *first_list(ast_node_array_t *lists);
 static char *call_name(ast_node_t *call);
 static int gen_call(generator_t *gen, ast_node_t *call);
+static ast_node_t *find_function(generator_t *gen, char *name);
+static int gen_user_call(generator_t *gen, ast_node_t *func, ast_node_array_t *args);
 // Výrazy
 static int gen_expr(generator_t *gen, ast_node_t *expr);
 static int gen_expr_stmt(generator_t *gen, ast_node_t *expr);
@@ -182,9 +185,10 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
         if (left == AST_BUILTIN_DOUBLE || right == AST_BUILTIN_DOUBLE)
             return AST_BUILTIN_DOUBLE;
         return left;
+    case AST_CALL:
+        return call_return_type(gen, node);
     default:
         return AST_BUILTIN_NONE;
-        // TODO AST_CALL, ...
     }
 }
 
@@ -209,6 +213,33 @@ static bool is_relational(ast_binop_t op)
 {
     return op == AST_OP_LT || op == AST_OP_LE || op == AST_OP_GT || op == AST_OP_GE ||
            op == AST_OP_EQ || op == AST_OP_NEQ;
+}
+
+/**
+ * @brief Vráti návratový typ volanej funkcie.
+ *
+ * Vstavaná -> typ v builtins.
+ * Užívateľská funkcia -> typ v hlavičke funkcie.
+ * Ak užívateľská funkcia návratový typ nemá, vráti AST_BUILTIN_NONE.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param call Uzol AST_CALL.
+ * @return Návratový typ, alebo AST_BUILTIN_NONE, ak ho nemožno zistiť.
+ */
+static ast_builtin_t call_return_type(generator_t *gen, ast_node_t *call)
+{
+    char *name = call_name(call);
+    if (name == NULL)
+        return AST_BUILTIN_NONE;
+
+    builtin_info_t *builtin = find_builtin(name);
+    if (builtin != NULL)
+        return builtin->return_type;
+
+    ast_node_t *function = find_function(gen, name);
+    if (function != NULL)
+        return type_from_node(function->func_def.return_type);
+    return AST_BUILTIN_NONE;
 }
 
 // -----------------------------------------------------------------------
@@ -483,8 +514,89 @@ static int gen_call(generator_t *gen, ast_node_t *call)
     if (builtin != NULL)
         return gen_builtin(gen, builtin, args);
 
-    // TODO: uživatelské funkcie
+    ast_node_t *function = find_function(gen, name);
+    if (function != NULL)
+        return gen_user_call(gen, function, args);
     return ERR_INTERNAL;
+}
+
+/**
+ * @brief Nájde definíciu užívateľskej funkcie podľa mena.
+ *
+ * Prehľadá všetky definície.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param name Meno hľadanej funkcie.
+ * @return Uzol AST_FUNC_DEF, alebo NULL, ak funkcia neexistuje.
+ */
+static ast_node_t *find_function(generator_t *gen, char *name)
+{
+    ast_node_array_t *body = &gen->program->program.body;
+
+    for (size_t i = 0; i < body->node_count; i++)
+    {
+        ast_node_t *node = body->data_items[i];
+        if (node->kind == AST_FUNC_DEF && strcmp(node->func_def.func_name->id.name, name) == 0)
+            return node;
+    }
+    return NULL;
+}
+
+/**
+ * @brief Vygeneruje volanie užívateľskej funkcie.
+ *
+ * Vygenerovaný kód pre f(1, x), kde f má parametre a a b:
+ *   CREATEFRAME                    nový prázdny dočasný rámec TF
+ *   DEFVAR TF@a$0                  parametre pod ich menami (id 0)
+ *   MOVE TF@a$0 int@1
+ *   DEFVAR TF@b$0
+ *   MOVE TF@b$0 LF@x$cislo
+ *   CALL $f                        f urobí PUSHFRAME, TF sa stane jej LF
+ *   PUSHS TF@$retval               po POPFRAME je rámec f opäť v TF
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param func Definícia volanej funkcie (AST_FUNC_DEF).
+ * @param args Argumenty volania (termy), môže byť NULL.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_user_call(generator_t *gen, ast_node_t *func, ast_node_array_t *args)
+{
+    ast_node_array_t *params = first_list(&func->func_def.params_array);
+    size_t param_count = 0;
+    size_t arg_count = 0;
+
+    if (params != NULL)
+        param_count = params->node_count;
+    if (args != NULL)
+        arg_count = args->node_count;
+    if (param_count != arg_count)
+        return ERR_INTERNAL;
+
+    printf("CREATEFRAME\n");
+
+    for (size_t i = 0; i < arg_count; i++)
+    {
+        ast_node_t *param = params->data_items[i];
+        char *param_name = param->param.variable_name->id.name;
+        ast_builtin_t param_type = type_from_node(param->param.declared_type);
+        symb_t arg;
+        // argument
+        int err = make_symb(gen, args->data_items[i], &arg);
+        if (err != ERR_OK)
+            return err;
+        // parameter v novom rámci s menom, naplnený argumentom
+        printf("DEFVAR TF@%s$0\n", param_name);
+        if (param_type == AST_BUILTIN_DOUBLE && arg.type == AST_BUILTIN_INT)
+            printf("INT2FLOAT TF@%s$0 ", param_name);
+        else
+            printf("MOVE TF@%s$0 ", param_name);
+        print_symb(&arg);
+        printf("\n");
+    }
+    printf("CALL $%s\n", func->func_def.func_name->id.name);
+    // výsledok volania na zásobníku
+    printf("PUSHS TF@$retval\n");
+    return ERR_OK;
 }
 
 // -----------------------------------------------------------------------
@@ -947,6 +1059,9 @@ static void declare_locals(generator_t *gen, ast_node_t *node)
 
 /**
  * @brief Vygeneruje jednu užívateľskú funkciu.
+ *
+ * Parametre sú v rámci. (TF@meno$0, gen_user_call)
+ *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param func Ukazovateľ na uzol definície funkcie v AST.
  * @return ERR_OK, alebo ERR_INTERNAL.
@@ -965,6 +1080,20 @@ static int gen_function(generator_t *gen, ast_node_t *func)
     printf("PUSHFRAME\n");
     printf("DEFVAR LF@$retval\n");
     printf("MOVE LF@$retval nil@nil\n");
+
+    // parametre už v rámci sú, iba sa zapíšu do tabuľky premenných (id 0)
+    ast_node_array_t *params = first_list(&func->func_def.params_array);
+    if (params != NULL)
+    {
+        for (size_t i = 0; i < params->node_count; i++)
+        {
+            ast_node_t *param = params->data_items[i];
+            err = add_var(gen, param->param.variable_name->id.name, 0,
+                          type_from_node(param->param.declared_type));
+            if (err != ERR_OK)
+                return err;
+        }
+    }
 
     gen->next_var_id = 1;
     declare_locals(gen, body);
