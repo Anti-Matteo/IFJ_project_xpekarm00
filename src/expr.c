@@ -207,9 +207,6 @@ static size_t stack_top_term(const expr_stack_t *st)
 /**
  * @brief Vloží značku začátku handle (`<`) na index `after + 1`.
  *
- * Položky nad `after` se posunou o jedno místo výš. Používá se při shiftu,
- * kdy se značka vkládá nad nejvyšší terminál a pod případné neterminály.
- *
  * @param st Zásobník (nesmí být NULL).
  * @param after Index položky, nad kterou se značka vloží (`after < st->len`).
  * @return true Pokud byla značka vložena.
@@ -235,4 +232,52 @@ static bool stack_insert_mark(expr_stack_t *st, size_t after)
 
     st->items[insert_at] = mark;
     return true;
+}
+
+/**
+ * @brief Převede token na třídu vstupního symbolu precedenční tabulky.
+ *
+ * @param tok Token (nesmí být NULL).
+ * @param prev Třída předchozího vstupního symbolu, `PS_END` před prvním.
+ * @param depth Počet dosud otevřených závorek ve výrazu.
+ * @return Třída symbolu, tedy sloupec tabulky.
+ */
+static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
+{
+    assert(tok != NULL);
+    assert(depth >= 0);
+
+    if (prev != PS_END && depth == 0 && tok->had_newline)
+    {
+        return PS_END;
+    }
+
+    switch (tok->type)
+    {
+    case TOK_ID:
+    case TOK_INT:
+    case TOK_DOUBLE:
+    case TOK_STRING:
+        return PS_ID;
+    case TOK_STAR:
+    case TOK_SLASH:
+        return PS_MUL;
+    case TOK_PLUS:
+    case TOK_MINUS:
+        return (prev == PS_ID || prev == PS_RPAR) ? PS_ADD : PS_UN;
+    case TOK_LT:
+    case TOK_LE:
+    case TOK_GT:
+    case TOK_GE:
+        return PS_REL;
+    case TOK_EQ:
+    case TOK_NEQ:
+        return PS_EQ;
+    case TOK_LPAR:
+        return PS_LPAR;
+    case TOK_RPAR:
+        return depth > 0 ? PS_RPAR : PS_END;
+    default:
+        return PS_END;
+    }
 }
