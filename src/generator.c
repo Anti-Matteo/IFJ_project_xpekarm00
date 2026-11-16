@@ -27,6 +27,7 @@ static gen_var_t *find_var(generator_t *gen, char *name);
 static ast_builtin_t type_from_node(ast_node_t *type_node);
 static ast_builtin_t get_type(generator_t *gen, ast_node_t *node);
 static void convert_if_needed(ast_builtin_t target, ast_builtin_t value);
+static bool is_relational(ast_binop_t op);
 // Operandy symb a ich výpis
 static void print_string(char *text);
 static void print_symb(symb_t *symb);
@@ -47,6 +48,7 @@ static int gen_unop(generator_t *gen, ast_node_t *expr);
 static int gen_binop(generator_t *gen, ast_node_t *expr);
 // Prikazy a bloky
 static int gen_var_def(generator_t *gen, ast_node_t *stmt);
+static int gen_assign(generator_t *gen, ast_node_t *stmt);
 static int gen_statement(generator_t *gen, ast_node_t *stmt);
 static int gen_block(generator_t *gen, ast_node_t *block);
 // Funkcie a program
@@ -168,6 +170,8 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
     case AST_UNOP: // typ nemení, iba sa aplikuje na operand
         return get_type(gen, node->unop.operand);
     case AST_BINOP: // ak jeden double, tak výsledok double
+        if (is_relational(node->binop.binop_operator))
+            return AST_BUILTIN_BOOLEAN;
         left = get_type(gen, node->binop.left_operand);
         right = get_type(gen, node->binop.right_operand);
         if (left == AST_BUILTIN_DOUBLE || right == AST_BUILTIN_DOUBLE)
@@ -189,6 +193,17 @@ static void convert_if_needed(ast_builtin_t target, ast_builtin_t value)
 {
     if (target == AST_BUILTIN_DOUBLE && value == AST_BUILTIN_INT)
         printf("INT2FLOATS\n");
+}
+
+/**
+ * @brief Zistí, či je binárny operátor relačný (výsledok Boolean).
+ * @param op Binárny operátor.
+ * @return true pre <, <=, >, >=, == a !=, inak false.
+ */
+static bool is_relational(ast_binop_t op)
+{
+    return op == AST_OP_LT || op == AST_OP_LE || op == AST_OP_GT || op == AST_OP_GE ||
+           op == AST_OP_EQ || op == AST_OP_NEQ;
 }
 
 // -----------------------------------------------------------------------
@@ -519,7 +534,7 @@ static int gen_unop(generator_t *gen, ast_node_t *expr)
         printf("MULS\n");
         break;
     case AST_UOP_PLUS:
-        // useless :D
+        // hodnota sa nemení
         break;
     default:
         // ! (5.2)
@@ -534,7 +549,7 @@ static int gen_unop(generator_t *gen, ast_node_t *expr)
  * Ak je jeden operand Double a druhý Int, Int sa prevedie na Double.
  * Delenie dvoch Int je celočíselné (IDIVS, zaokrúhľuje k nule), inak desatinné (DIVS).
  * Operátor + nad String je konkatenácia, operandy sa presunú do GF@$tmp1 a GF@$tmp2.
- * Operátory <=, >= a != sa skaldajú z opačnej relácie a NOTS
+ * Operátory <=, >= a != sa skladajú z opačnej relácie a NOTS
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param expr Uzol AST_BINOP.
@@ -661,6 +676,40 @@ static int gen_var_def(generator_t *gen, ast_node_t *stmt)
 }
 
 /**
+ * @brief Priradenie do premennej id = výraz
+ *
+ * Premenná už existuje (DEFVAR bol na začiatku funkcie), preto sa iba
+ * vyhodnotí pravá strana na dátový zásobník a presunie sa do premennej.
+ * Meno premennej (LF@meno$id) sa nájde vo find_var, ktorá vráti najvnútornejšiu
+ * viditeľnú definíciu, takže pri prekrytí sa priradí do správnej premennej.
+ * Ak je premenná Double a hodnota Int, prevedie sa (INT2FLOATS).
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param stmt Uzol AST_ASSIGN.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_assign(generator_t *gen, ast_node_t *stmt)
+{
+    ast_node_t *target = stmt->assign.target;
+    ast_node_t *value = stmt->assign.value;
+
+    if (target == NULL || target->kind != AST_ID)
+        return ERR_INTERNAL;
+
+    gen_var_t *var = find_var(gen, target->id.name);
+    if (var == NULL)
+        return ERR_INTERNAL;
+    // hodnota pravej strany na vrchol dátového zásobníka
+    int err = gen_expr(gen, value);
+    if (err != ERR_OK)
+        return err;
+    // Int -> Double, presun hodnotydo premennej
+    convert_if_needed(var->type, get_type(gen, value));
+    printf("POPS LF@%s$%d\n", var->name, var->id);
+    return ERR_OK;
+}
+
+/**
  * @brief Vygeneruje jeden príkaz.
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param stmt Ukazovateľ na uzol príkazu v AST.
@@ -679,8 +728,10 @@ static int gen_statement(generator_t *gen, ast_node_t *stmt)
         return gen_var_def(gen, stmt);
     case AST_BLOCK:
         return gen_block(gen, stmt);
+    case AST_ASSIGN:
+        return gen_assign(gen, stmt);
     default:
-        // TODO: assign, return, if, while, ...
+        // TODO:  return, if, while, ...
         return gen_expr_stmt(gen, stmt);
     }
 }
