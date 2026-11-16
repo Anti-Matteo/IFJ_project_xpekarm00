@@ -56,6 +56,7 @@ static int gen_binop(generator_t *gen, ast_node_t *expr);
 static int gen_var_def(generator_t *gen, ast_node_t *stmt);
 static int gen_assign(generator_t *gen, ast_node_t *stmt);
 static int gen_statement(generator_t *gen, ast_node_t *stmt, bool keep_result);
+static int gen_return(generator_t *gen, ast_node_t *stmt);
 static int gen_if(generator_t *gen, ast_node_t *stmt);
 static int gen_while(generator_t *gen, ast_node_t *stmt);
 static int gen_block(generator_t *gen, ast_node_t *block, bool keep_result);
@@ -642,11 +643,11 @@ static int gen_expr(generator_t *gen, ast_node_t *expr)
 
 /**
  * @brief Výraz ako samostatný riadok
- * 
+ *
  * Hodnota výrazu sa bežne zahodí (POPS GF@$tmp1).
  * Ak je to posledný riadok tela funkcie, je to výsledok funkcie,
  * Uloží sa do LF@$retval.
- * 
+ *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param expr Ukazovateľ na uzol výrazu v AST.
  * @param keep_result true = ulož výsledok do LF@$retval, false = zahoď.
@@ -657,7 +658,7 @@ static int gen_expr_stmt(generator_t *gen, ast_node_t *expr, bool keep_result)
     int err = gen_expr(gen, expr);
     if (err != ERR_OK)
         return err;
-    
+
     if (keep_result)
     {
         // výsledok funkcie do LF@$retval
@@ -877,7 +878,8 @@ static int gen_assign(generator_t *gen, ast_node_t *stmt)
  * @brief Vygeneruje jeden príkaz.
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param stmt Ukazovateľ na uzol príkazu v AST.
- * @param keep_result true = ak je príkaz výraz, jeho výsledok je výsledkom funkcie (viď gen_expr_stmt).
+ * @param keep_result true = ak je príkaz výraz, jeho výsledok je výsledkom funkcie (viď
+ * gen_expr_stmt).
  * @return ERR_OK, alebo ERR_INTERNAL.
  */
 static int gen_statement(generator_t *gen, ast_node_t *stmt, bool keep_result)
@@ -899,10 +901,57 @@ static int gen_statement(generator_t *gen, ast_node_t *stmt, bool keep_result)
         return gen_if(gen, stmt);
     case AST_WHILE:
         return gen_while(gen, stmt);
+    case AST_RETURN:
+        return gen_return(gen, stmt);
     default:
-        // TODO:  return, ...
         return gen_expr_stmt(gen, stmt, keep_result);
     }
+}
+
+/**
+ * @brief Príkaz return.
+ *
+ * Uloží hodnotu do LF@$retval a skočí na koniec funkcie ($f$end), kde je
+ * POPFRAME a RETURN.
+ *
+ * - samostatný "return": funkcia vráti ().
+ *
+ * - typ Unit sa hodnota vypočíta, ale zahodí a vráti ().
+ *
+ * - "return výraz": hodnota výrazu je výsledok funkcie
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param stmt Uzol AST_RETURN.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_return(generator_t *gen, ast_node_t *stmt)
+{
+    ast_node_t *value = stmt->ret_node.value;
+    ast_builtin_t return_type = type_from_node(gen->current_func->func_def.return_type);
+
+    if (value == NULL)
+    {
+        printf("MOVE LF@$retval nil@nil\n");
+    }
+    else
+    {
+        int err = gen_expr(gen, value);
+        if (err != ERR_OK)
+            return err;
+
+        if (return_type == AST_BUILTIN_UNIT)
+        {
+            printf("POPS GF@$tmp1\n");
+            printf("MOVE LF@$retval nil@nil\n");
+        }
+        else
+        {
+            convert_if_needed(return_type, get_type(gen, value));
+            printf("POPS LF@$retval\n");
+        }
+    }
+    printf("JUMP $%s$end\n", func_name(gen));
+    return ERR_OK;
 }
 
 /**
@@ -1020,7 +1069,7 @@ static int gen_block(generator_t *gen, ast_node_t *block, bool keep_result)
     {
         ast_node_array_t *stmts = &block->block.statements;
         for (size_t i = 0; i < stmts->node_count; i++)
-        { //iba poseledny riadok
+        { // iba posledný riadok
             bool is_last = (i + 1 == stmts->node_count);
             err = gen_statement(gen, stmts->data_items[i], keep_result && is_last);
             if (err != ERR_OK)
