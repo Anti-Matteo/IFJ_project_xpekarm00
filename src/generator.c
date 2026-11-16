@@ -54,6 +54,7 @@ static int gen_var_def(generator_t *gen, ast_node_t *stmt);
 static int gen_assign(generator_t *gen, ast_node_t *stmt);
 static int gen_statement(generator_t *gen, ast_node_t *stmt);
 static int gen_if(generator_t *gen, ast_node_t *stmt);
+static int gen_while(generator_t *gen, ast_node_t *stmt);
 static int gen_block(generator_t *gen, ast_node_t *block);
 // Funkcie a program
 static void declare_locals(generator_t *gen, ast_node_t *node);
@@ -771,8 +772,10 @@ static int gen_statement(generator_t *gen, ast_node_t *stmt)
         return gen_assign(gen, stmt);
     case AST_IF:
         return gen_if(gen, stmt);
+    case AST_WHILE:
+        return gen_while(gen, stmt);
     default:
-        // TODO:  return, while, ...
+        // TODO:  return, ...
         return gen_expr_stmt(gen, stmt);
     }
 }
@@ -821,6 +824,47 @@ static int gen_if(generator_t *gen, ast_node_t *stmt)
             return err;
     }
     printf("LABEL $%s$if$%d$end\n", name, label);
+    return ERR_OK;
+}
+
+/**
+ * @brief Cyklus while (2.5).
+ *
+ * Vygenerovaný kód:
+ *   LABEL $f$while$N$start         začiatok cyklu
+ *   (podmienka)                    -> bool na vrchole zásobníka
+ *   PUSHS bool@false
+ *   JUMPIFEQS $f$while$N$end       ak je podmienka false, koniec cyklu
+ *   (telo cyklu)
+ *   JUMP $f$while$N$start
+ *   LABEL $f$while$N$end
+ *
+ * Premenné z tela majú DEFVAR na začiatku funkcie
+ * (declare_locals), preto sa pri opakovaní cyklu nedefinujú znova.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param stmt Uzol AST_WHILE.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_while(generator_t *gen, ast_node_t *stmt)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+
+    printf("LABEL $%s$while$%d$start\n", name, label);
+
+    int err = gen_expr(gen, stmt->while_loop.condition);
+    if (err != ERR_OK)
+        return err;
+    printf("PUSHS bool@false\n");
+    printf("JUMPIFEQS $%s$while$%d$end\n", name, label);
+
+    err = gen_block(gen, stmt->while_loop.body);
+    if (err != ERR_OK)
+        return err;
+    printf("JUMP $%s$while$%d$start\n", name, label);
+
+    printf("LABEL $%s$while$%d$end\n", name, label);
     return ERR_OK;
 }
 
@@ -893,8 +937,10 @@ static void declare_locals(generator_t *gen, ast_node_t *node)
         declare_locals(gen, node->if_condition.then_branch);
         declare_locals(gen, node->if_condition.else_branch);
         break;
+    case AST_WHILE:
+        declare_locals(gen, node->while_loop.body);
+        break;
     default:
-        // TODO: AST_WHILE
         break;
     }
 }
