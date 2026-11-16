@@ -102,6 +102,7 @@ typedef struct
     size_t var_count;         /**< počet platných záznamov vo vars */
     size_t var_capacity;      /**< počet záznamov, pre ktoré je miesto */
     int next_var_id;          /**< id pre ďalšiu definíciu premennej */
+    int next_label_id;        /**< id pre ďalšie unikátne návestie */
 } generator_t;
 
 /**

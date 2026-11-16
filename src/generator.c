@@ -28,6 +28,9 @@ static ast_builtin_t type_from_node(ast_node_t *type_node);
 static ast_builtin_t get_type(generator_t *gen, ast_node_t *node);
 static void convert_if_needed(ast_builtin_t target, ast_builtin_t value);
 static bool is_relational(ast_binop_t op);
+// Návestia
+static char *func_name(generator_t *gen);
+static int new_label(generator_t *gen);
 // Operandy symb a ich výpis
 static void print_string(char *text);
 static void print_symb(symb_t *symb);
@@ -50,6 +53,7 @@ static int gen_binop(generator_t *gen, ast_node_t *expr);
 static int gen_var_def(generator_t *gen, ast_node_t *stmt);
 static int gen_assign(generator_t *gen, ast_node_t *stmt);
 static int gen_statement(generator_t *gen, ast_node_t *stmt);
+static int gen_if(generator_t *gen, ast_node_t *stmt);
 static int gen_block(generator_t *gen, ast_node_t *block);
 // Funkcie a program
 static void declare_locals(generator_t *gen, ast_node_t *node);
@@ -204,6 +208,41 @@ static bool is_relational(ast_binop_t op)
 {
     return op == AST_OP_LT || op == AST_OP_LE || op == AST_OP_GT || op == AST_OP_GE ||
            op == AST_OP_EQ || op == AST_OP_NEQ;
+}
+
+// -----------------------------------------------------------------------
+// Návestia
+// -----------------------------------------------------------------------
+
+/**
+ * @brief Vráti meno práve generovanej funkcie.
+ *
+ * Používa sa v menách návestí, aby bolo vidieť
+ * do ktorej funkcie patrí.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @return Meno funkcie.
+ */
+static char *func_name(generator_t *gen)
+{
+    return gen->current_func->func_def.func_name->id.name;
+}
+
+/**
+ * @brief Vráti nové číslo pre unikátne návestie.
+ *
+ * If, while a vstavané funkcie si na začiatku vezmú
+ * jedno číslo a použije ho vo všetkých svojich návestiach.
+ * Počítadlo sa nenuluje, takže dve návestia nemôžu mať rovnaké meno
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @return Číslo návestia.
+ */
+static int new_label(generator_t *gen)
+{
+    int label = gen->next_label_id;
+    gen->next_label_id++;
+    return label;
 }
 
 // -----------------------------------------------------------------------
@@ -703,7 +742,7 @@ static int gen_assign(generator_t *gen, ast_node_t *stmt)
     int err = gen_expr(gen, value);
     if (err != ERR_OK)
         return err;
-    // Int -> Double, presun hodnotydo premennej
+    // Int -> Double, presun hodnoty do premennej
     convert_if_needed(var->type, get_type(gen, value));
     printf("POPS LF@%s$%d\n", var->name, var->id);
     return ERR_OK;
@@ -730,10 +769,59 @@ static int gen_statement(generator_t *gen, ast_node_t *stmt)
         return gen_block(gen, stmt);
     case AST_ASSIGN:
         return gen_assign(gen, stmt);
+    case AST_IF:
+        return gen_if(gen, stmt);
     default:
-        // TODO:  return, if, while, ...
+        // TODO:  return, while, ...
         return gen_expr_stmt(gen, stmt);
     }
+}
+
+/**
+ * @brief Podmienený príkaz if-then-else (2.4).
+ *
+ * Vygenerovaný kód:
+ *   (podmienka)                -> bool na vrchole zásobníka
+ *   PUSHS bool@false
+ *   JUMPIFEQS $f$if$N$else     ak je podmienka false, preskoč then
+ *   (vetva then)
+ *   JUMP $f$if$N$end
+ *   LABEL $f$if$N$else
+ *   (vetva else)
+ *   LABEL $f$if$N$end
+ *
+ * Obe vetvy sú gen_block.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param stmt Uzol AST_IF.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_if(generator_t *gen, ast_node_t *stmt)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+
+    int err = gen_expr(gen, stmt->if_condition.condition);
+    if (err != ERR_OK)
+        return err;
+
+    printf("PUSHS bool@false\n");
+    printf("JUMPIFEQS $%s$if$%d$else\n", name, label);
+
+    err = gen_block(gen, stmt->if_condition.then_branch);
+    if (err != ERR_OK)
+        return err;
+    printf("JUMP $%s$if$%d$end\n", name, label);
+
+    printf("LABEL $%s$if$%d$else\n", name, label);
+    if (stmt->if_condition.else_branch != NULL)
+    {
+        err = gen_block(gen, stmt->if_condition.else_branch);
+        if (err != ERR_OK)
+            return err;
+    }
+    printf("LABEL $%s$if$%d$end\n", name, label);
+    return ERR_OK;
 }
 
 /**
@@ -801,8 +889,12 @@ static void declare_locals(generator_t *gen, ast_node_t *node)
         printf("DEFVAR LF@%s$%d\n", node->shared_def.variable_name->id.name, gen->next_var_id);
         gen->next_var_id++;
         break;
+    case AST_IF:
+        declare_locals(gen, node->if_condition.then_branch);
+        declare_locals(gen, node->if_condition.else_branch);
+        break;
     default:
-        // TODO: AST_IF, AST_WHILE
+        // TODO: AST_WHILE
         break;
     }
 }
@@ -856,6 +948,7 @@ int generate_code(ast_node_t *program)
     gen.var_count = 0;
     gen.var_capacity = 0;
     gen.next_var_id = 1;
+    gen.next_label_id = 0;
     // hladanie main
     for (size_t i = 0; i < program->program.body.node_count; i++)
     {
