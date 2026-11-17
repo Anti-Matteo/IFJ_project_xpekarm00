@@ -575,3 +575,44 @@ static int handle_to_node(const expr_stack_t *st, size_t mark, ast_node_t **out)
     }
     return ERR_SYNTAX;
 }
+
+/**
+ * @brief Zredukuje handle na vrcholu zásobníku na jeden neterminál.
+ *
+ * @param st Zásobník (nesmí být NULL).
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při neplatném tvaru handle, ERR_INTERNAL při selhání
+ * alokace nebo když na zásobníku chybí značka.
+ */
+static int reduce(expr_stack_t *st)
+{
+    assert(st != NULL);
+
+    size_t mark = stack_find_mark(st);
+    if (mark == 0)
+    {
+        return ERR_INTERNAL;
+    }
+    if (mark + 1 == st->len)
+    {
+        return ERR_SYNTAX;
+    }
+
+    ast_node_t *node = NULL;
+    int rc = handle_to_node(st, mark, &node);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    while (st->len > mark)
+    {
+        (void)stack_pop(st);
+    }
+
+    if (!stack_push(st, (stack_item_t){.kind = ITEM_NODE, .node = node}))
+    {
+        ast_node_free(node);
+        return ERR_INTERNAL;
+    }
+    return ERR_OK;
+}
