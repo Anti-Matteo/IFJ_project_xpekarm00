@@ -108,10 +108,103 @@ static int tok_id_check(parser_t *parser, nl_mode nl, char **out_name)
     return ERR_OK;
 }
 
+static int parse_statement(parser_t *parser, ast_node_t **out_statement)
+{
+    *out_statement = NULL;
+    return ERR_SYNTAX;
+}
+
 static int parse_block(parser_t *parser, ast_node_t **out_block)
 {
+    int rc;
     *out_block = NULL;
-    return ERR_SYNTAX;
+    token tok;
+    ast_node_t *ast_node_block = ast_node_create(1, 0, AST_BLOCK);
+    if (ast_node_block == NULL)
+    {
+        rc = ERR_INTERNAL;
+        goto error;
+    }
+
+    rc = tok_check(parser, TOK_INDENT, NL_ALLOWED);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    while (true)
+    {
+        ast_node_t *statement = NULL;
+        rc = parse_statement(parser, &statement);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        bool add_to_array_return = ast_node_array_add(&ast_node_block->block.statements, statement);
+        if (!add_to_array_return)
+        {
+            ast_node_free(statement);
+            rc = ERR_INTERNAL;
+            goto error;
+        }
+
+        rc = tok_buffer_peek(0, &parser->tb, &tok);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        if (tok.type == TOK_DEDENT)
+        {
+            break;
+        }
+        else if (tok.type == TOK_SEMI)
+        {
+            rc = tok_check(parser, TOK_SEMI, NL_FORBIDDEN);
+            if (rc != ERR_OK)
+            {
+                goto error;
+            }
+
+            rc = tok_buffer_peek(0, &parser->tb, &tok);
+            if (rc != ERR_OK)
+            {
+                goto error;
+            }
+
+            if (tok.type == TOK_DEDENT)
+            {
+                break;
+            }
+            else
+            {
+                continue;
+            }
+        }
+        else if (tok.had_newline)
+        {
+            continue;
+        }
+        else
+        {
+            rc = ERR_SYNTAX;
+            goto error;
+        }
+    }
+
+    rc = tok_check(parser, TOK_DEDENT, NL_ALLOWED);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    *out_block = ast_node_block;
+    return ERR_OK;
+
+error:
+    ast_node_free(ast_node_block);
+    return rc;
 }
 
 static int parse_inline_expr_call(parser_t *parser, ast_node_t **out_expr)
