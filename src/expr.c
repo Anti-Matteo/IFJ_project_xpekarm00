@@ -476,3 +476,54 @@ static bool is_binary_op(const stack_item_t *it)
 {
     return is_term(it, PS_MUL) || is_term(it, PS_ADD) || is_term(it, PS_REL) || is_term(it, PS_EQ);
 }
+
+/** @brief Vytvoří uzel unárního operátoru. Při chybě ERR_INTERNAL a *out zůstává NULL. */
+static int make_unop(const stack_item_t *op, const stack_item_t *operand, ast_node_t **out)
+{
+    ast_node_t *node = ast_node_create(op->row, 0, AST_UNOP);
+    if (node == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
+    node->unop.operand = operand->node;
+    if (op->tok == TOK_MINUS)
+    {
+        node->unop.unop_kind = AST_UOP_NEG;
+    }
+    else
+    {
+        node->unop.unop_kind = AST_UOP_PLUS;
+    }
+
+    *out = node;
+    return ERR_OK;
+}
+
+/** @brief Vytvoří uzel binárního operátoru. Při chybě ERR_INTERNAL a *out zůstává NULL. */
+static int make_binop(const stack_item_t *left, const stack_item_t *op, const stack_item_t *right,
+                      ast_node_t **out)
+{
+    ast_node_t *node = ast_node_create(op->row, 0, AST_BINOP);
+    if (node == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+    node->binop.left_operand = left->node;
+    node->binop.right_operand = right->node;
+    node->binop.binop_operator = binop_of(op->tok);
+    *out = node;
+    return ERR_OK;
+}
+
+/** @brief Vytvoří literál Unit (`( )`). Při chybě ERR_INTERNAL a *out zůstává NULL. */
+static int make_unit(const stack_item_t *lpar, ast_node_t **out)
+{
+    ast_node_t *node = ast_node_create(lpar->row, 0, AST_UNIT_LIT);
+    if (node == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+    *out = node;
+    return ERR_OK;
+}
