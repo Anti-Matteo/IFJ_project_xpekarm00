@@ -265,7 +265,11 @@ static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
         return PS_MUL;
     case TOK_PLUS:
     case TOK_MINUS:
-        return (prev == PS_ID || prev == PS_RPAR) ? PS_ADD : PS_UN;
+        if (prev == PS_ID || prev == PS_RPAR)
+        {
+            return PS_ADD;
+        }
+        return PS_UN;
     case TOK_LT:
     case TOK_LE:
     case TOK_GT:
@@ -277,7 +281,11 @@ static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
     case TOK_LPAR:
         return PS_LPAR;
     case TOK_RPAR:
-        return depth > 0 ? PS_RPAR : PS_END;
+        if (depth > 0)
+        {
+            return PS_RPAR;
+        }
+        return PS_END;
     default:
         return PS_END;
     }
