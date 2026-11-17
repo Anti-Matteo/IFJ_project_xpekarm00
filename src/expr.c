@@ -402,3 +402,77 @@ static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym
     tok_buffer_consume(&p->tb);
     return ERR_OK;
 }
+
+/**
+ * @brief Převede token binárního operátoru na operátor AST.
+ *
+ * @param t Typ tokenu (musí to být binární operátor).
+ * @return Odpovídající operátor AST.
+ */
+static ast_binop_t binop_of(token_type t)
+{
+    switch (t)
+    {
+    case TOK_PLUS:
+        return AST_OP_ADD;
+    case TOK_MINUS:
+        return AST_OP_SUB;
+    case TOK_STAR:
+        return AST_OP_MUL;
+    case TOK_SLASH:
+        return AST_OP_DIV;
+    case TOK_LT:
+        return AST_OP_LT;
+    case TOK_LE:
+        return AST_OP_LE;
+    case TOK_GT:
+        return AST_OP_GT;
+    case TOK_GE:
+        return AST_OP_GE;
+    case TOK_EQ:
+        return AST_OP_EQ;
+    case TOK_NEQ:
+        return AST_OP_NEQ;
+    default:
+        assert(false && "token není binární operátor");
+        return AST_OP_ADD;
+    }
+}
+
+/**
+ * @brief Najde nejvyšší značku začátku handle (`<`).
+ *
+ * @param st Zásobník (nesmí být NULL).
+ * @return Index značky, nebo 0, pokud tam žádná není (na indexu 0 leží `$`).
+ */
+static size_t stack_find_mark(const expr_stack_t *st)
+{
+    assert(st != NULL);
+
+    for (size_t i = st->len; i > 1; i--)
+    {
+        if (st->items[i - 1].kind == ITEM_MARK)
+        {
+            return i - 1;
+        }
+    }
+    return 0;
+}
+
+/** @brief Je položka neterminál? */
+static bool is_node(const stack_item_t *it)
+{
+    return it->kind == ITEM_NODE;
+}
+
+/** @brief Je položka terminál dané třídy? */
+static bool is_term(const stack_item_t *it, prec_sym_t sym)
+{
+    return it->kind == ITEM_TERM && it->sym == sym;
+}
+
+/** @brief Je položka terminál binárního operátoru? */
+static bool is_binary_op(const stack_item_t *it)
+{
+    return is_term(it, PS_MUL) || is_term(it, PS_ADD) || is_term(it, PS_REL) || is_term(it, PS_EQ);
+}
