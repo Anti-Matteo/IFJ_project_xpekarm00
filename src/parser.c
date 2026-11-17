@@ -12,6 +12,10 @@
 #include "parser_internal.h"
 #include "errors.h"
 
+static int parse_statement(parser_t *parser, ast_node_t **out_statement);
+static int parse_block(parser_t *parser, ast_node_t **out_block);
+static int parse_inline_expr_call(parser_t *parser, ast_node_t **out_expr);
+
 typedef enum
 {
     NL_FORBIDDEN,
@@ -108,10 +112,182 @@ static int tok_id_check(parser_t *parser, nl_mode nl, char **out_name)
     return ERR_OK;
 }
 
-static int parse_statement(parser_t *parser, ast_node_t **out_statement)
+static int parse_opt_type(parser_t *parser, ast_node_t **out_type)
+{
+    int rc;
+    token tok;
+    *out_type = NULL;
+
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    if (tok.type == TOK_COLON)
+    {
+        rc = tok_check(parser, TOK_COLON, NL_FORBIDDEN);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+
+        rc = tok_buffer_peek(0, &parser->tb, &tok);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        if (tok.had_newline)
+        {
+            rc = ERR_SYNTAX;
+            return rc;
+        }
+
+        rc = parse_type(parser, out_type);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+    }
+
+    return ERR_OK;
+}
+
+static int parse_expr_stmt(parser_t *parser, ast_node_t **out_statement)
 {
     *out_statement = NULL;
     return ERR_SYNTAX;
+}
+
+static int parse_while(parser_t *parser, ast_node_t **out_statement)
+{
+    *out_statement = NULL;
+    return ERR_SYNTAX;
+}
+
+static int parse_if(parser_t *parser, ast_node_t **out_statement)
+{
+    *out_statement = NULL;
+    return ERR_SYNTAX;
+}
+
+static int parse_assign(parser_t *parser, ast_node_t **out_statement)
+{
+    *out_statement = NULL;
+    return ERR_SYNTAX;
+}
+
+static int parse_return(parser_t *parser, ast_node_t **out_statement)
+{
+    *out_statement = NULL;
+    return ERR_SYNTAX;
+}
+
+static int parse_def(parser_t *parser, ast_kind_t kind, ast_node_t **out_statement)
+{
+    int rc;
+    char *name;
+    token tok;
+    *out_statement = NULL;
+    ast_node_t *ast_node_def_name = NULL;
+    token_type tok_type = kind == AST_VAL_DEF ? TOK_KW_VAL : TOK_KW_VAR;
+
+    ast_node_t *ast_node_def = ast_node_create(1, 0, kind);
+    if (ast_node_def == NULL)
+    {
+        rc = ERR_INTERNAL;
+        goto error;
+    }
+
+    rc = tok_check(parser, tok_type, NL_ALLOWED);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = tok_id_check(parser, NL_FORBIDDEN, &name);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    ast_node_def_name = ast_node_create(1, 0, AST_ID);
+    if (ast_node_def_name == NULL)
+    {
+        free(name);
+        rc = ERR_INTERNAL;
+        goto error;
+    }
+    ast_node_def_name->id.name = name;
+    ast_node_def->shared_def.variable_name = ast_node_def_name;
+
+    rc = parse_opt_type(parser, &ast_node_def->shared_def.declared_type);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = tok_check(parser, TOK_ASSIGN, NL_FORBIDDEN);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = parse_inline_expr_call(parser, &ast_node_def->shared_def.value);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    *out_statement = ast_node_def;
+    return ERR_OK;
+error:
+    ast_node_free(ast_node_def);
+    return rc;
+}
+
+static int parse_statement(parser_t *parser, ast_node_t **out_statement)
+{
+    int rc;
+    token tok;
+    *out_statement = NULL;
+
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    switch (tok.type)
+    {
+    case TOK_KW_VAL:
+        return parse_def(parser, AST_VAL_DEF, out_statement);
+    case TOK_KW_VAR:
+        return parse_def(parser, AST_VAR_DEF, out_statement);
+    case TOK_KW_RETURN:
+        return parse_return(parser, out_statement);
+    case TOK_ID:
+        rc = tok_buffer_peek(1, &parser->tb, &tok);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        if (tok.type == TOK_ASSIGN)
+        {
+            return parse_assign(parser, out_statement);
+        }
+        else
+        {
+            return parse_expr_stmt(parser, out_statement);
+        }
+    case TOK_KW_IF:
+        return parse_if(parser, out_statement);
+    case TOK_KW_WHILE:
+        return parse_while(parser, out_statement);
+
+    default:
+        return parse_expr_stmt(parser, out_statement);
+    }
 }
 
 static int parse_block(parser_t *parser, ast_node_t **out_block)
@@ -319,36 +495,10 @@ static int parse_function(parser_t *parser, token_type tok_type, ast_node_t **ou
         goto error;
     }
 
-    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    rc = parse_opt_type(parser, &ast_node_func->func_def.return_type);
     if (rc != ERR_OK)
     {
         goto error;
-    }
-
-    if (tok.type == TOK_COLON)
-    {
-        rc = tok_check(parser, TOK_COLON, NL_FORBIDDEN);
-        if (rc != ERR_OK)
-        {
-            goto error;
-        }
-
-        rc = tok_buffer_peek(0, &parser->tb, &tok);
-        if (rc != ERR_OK)
-        {
-            goto error;
-        }
-        if (tok.had_newline)
-        {
-            rc = ERR_SYNTAX;
-            goto error;
-        }
-
-        rc = parse_type(parser, &ast_node_func->func_def.return_type);
-        if (rc != ERR_OK)
-        {
-            goto error;
-        }
     }
 
     rc = tok_check(parser, TOK_ASSIGN, NL_FORBIDDEN);
