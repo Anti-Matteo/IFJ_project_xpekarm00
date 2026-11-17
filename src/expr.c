@@ -355,7 +355,7 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
         break;
     }
 
-    ast_node_t *node = ast_node_create(tok->line, 0, kind);
+    ast_node_t *node = ast_node_create(tok->line, kind);
     if (node == NULL)
     {
         return ERR_INTERNAL;
@@ -515,7 +515,7 @@ static bool is_binary_op(const stack_item_t *it)
 /** @brief Vytvoří uzel unárního operátoru. Při chybě ERR_INTERNAL a *out zůstává NULL. */
 static int make_unop(const stack_item_t *op, const stack_item_t *operand, ast_node_t **out)
 {
-    ast_node_t *node = ast_node_create(op->row, 0, AST_UNOP);
+    ast_node_t *node = ast_node_create(op->row, AST_UNOP);
     if (node == NULL)
     {
         return ERR_INTERNAL;
@@ -539,7 +539,7 @@ static int make_unop(const stack_item_t *op, const stack_item_t *operand, ast_no
 static int make_binop(const stack_item_t *left, const stack_item_t *op, const stack_item_t *right,
                       ast_node_t **out)
 {
-    ast_node_t *node = ast_node_create(op->row, 0, AST_BINOP);
+    ast_node_t *node = ast_node_create(op->row, AST_BINOP);
     if (node == NULL)
     {
         return ERR_INTERNAL;
@@ -554,7 +554,7 @@ static int make_binop(const stack_item_t *left, const stack_item_t *op, const st
 /** @brief Vytvoří literál Unit (`( )`). Při chybě ERR_INTERNAL a *out zůstává NULL. */
 static int make_unit(const stack_item_t *lpar, ast_node_t **out)
 {
-    ast_node_t *node = ast_node_create(lpar->row, 0, AST_UNIT_LIT);
+    ast_node_t *node = ast_node_create(lpar->row, AST_UNIT_LIT);
     if (node == NULL)
     {
         return ERR_INTERNAL;

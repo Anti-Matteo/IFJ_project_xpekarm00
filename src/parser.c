@@ -159,7 +159,7 @@ static int parse_expr_stmt(parser_t *parser, ast_node_t **out_statement)
 {
     int rc;
     *out_statement = NULL;
-    ast_node_t *ast_node_expr_stmt = ast_node_create(1, 0, AST_EXPR_STMT);
+    ast_node_t *ast_node_expr_stmt = ast_node_create(1, AST_EXPR_STMT);
     if (ast_node_expr_stmt == NULL)
     {
         rc = ERR_INTERNAL;
@@ -206,7 +206,7 @@ static int parse_while(parser_t *parser, ast_node_t **out_statement)
 {
     int rc;
     *out_statement = NULL;
-    ast_node_t *ast_node_while = ast_node_create(1, 0, AST_WHILE);
+    ast_node_t *ast_node_while = ast_node_create(1, AST_WHILE);
     if (ast_node_while == NULL)
     {
         rc = ERR_INTERNAL;
@@ -249,7 +249,7 @@ static int parse_if(parser_t *parser, ast_node_t **out_statement)
 {
     int rc;
     *out_statement = NULL;
-    ast_node_t *ast_node_if = ast_node_create(1, 0, AST_IF);
+    ast_node_t *ast_node_if = ast_node_create(1, AST_IF);
     if (ast_node_if == NULL)
     {
         rc = ERR_INTERNAL;
@@ -307,7 +307,7 @@ static int parse_assign(parser_t *parser, ast_node_t **out_statement)
     ast_node_t *ast_node_assign_target = NULL;
     *out_statement = NULL;
 
-    ast_node_t *ast_node_assign = ast_node_create(1, 0, AST_ASSIGN);
+    ast_node_t *ast_node_assign = ast_node_create(1, AST_ASSIGN);
     if (ast_node_assign == NULL)
     {
         rc = ERR_INTERNAL;
@@ -320,7 +320,7 @@ static int parse_assign(parser_t *parser, ast_node_t **out_statement)
         goto error;
     }
 
-    ast_node_assign_target = ast_node_create(1, 0, AST_ID);
+    ast_node_assign_target = ast_node_create(1, AST_ID);
     if (ast_node_assign_target == NULL)
     {
         free(target);
@@ -355,7 +355,7 @@ static int parse_return(parser_t *parser, ast_node_t **out_statement)
     int rc;
     token tok;
     *out_statement = NULL;
-    ast_node_t *ast_node_return = ast_node_create(1, 0, AST_RETURN);
+    ast_node_t *ast_node_return = ast_node_create(1, AST_RETURN);
     if (ast_node_return == NULL)
     {
         rc = ERR_INTERNAL;
@@ -399,7 +399,7 @@ static int parse_def(parser_t *parser, ast_kind_t kind, ast_node_t **out_stateme
     ast_node_t *ast_node_def_name = NULL;
     token_type tok_type = kind == AST_VAL_DEF ? TOK_KW_VAL : TOK_KW_VAR;
 
-    ast_node_t *ast_node_def = ast_node_create(1, 0, kind);
+    ast_node_t *ast_node_def = ast_node_create(1, kind);
     if (ast_node_def == NULL)
     {
         rc = ERR_INTERNAL;
@@ -418,7 +418,7 @@ static int parse_def(parser_t *parser, ast_kind_t kind, ast_node_t **out_stateme
         goto error;
     }
 
-    ast_node_def_name = ast_node_create(1, 0, AST_ID);
+    ast_node_def_name = ast_node_create(1, AST_ID);
     if (ast_node_def_name == NULL)
     {
         free(name);
@@ -502,7 +502,7 @@ static int parse_block(parser_t *parser, ast_node_t **out_block)
     int rc;
     *out_block = NULL;
     token tok;
-    ast_node_t *ast_node_block = ast_node_create(1, 0, AST_BLOCK);
+    ast_node_t *ast_node_block = ast_node_create(1, AST_BLOCK);
     if (ast_node_block == NULL)
     {
         rc = ERR_INTERNAL;
@@ -620,7 +620,7 @@ static int parse_expr_or_call(parser_t *parser, ast_node_t **out_expr)
                 goto error;
             }
 
-            ast_node_call = ast_node_create(tok0.line, 0, AST_CALL);
+            ast_node_call = ast_node_create(tok0.line, AST_CALL);
             if (ast_node_call == NULL)
             {
                 rc = ERR_INTERNAL;
@@ -634,7 +634,7 @@ static int parse_expr_or_call(parser_t *parser, ast_node_t **out_expr)
                 goto error;
             }
 
-            ast_node_t *ast_node_called_expression = ast_node_create(tok0.line, 0, AST_ID);
+            ast_node_t *ast_node_called_expression = ast_node_create(tok0.line, AST_ID);
             if (ast_node_called_expression == NULL)
             {
                 free(name);
@@ -730,7 +730,7 @@ static int parse_function(parser_t *parser, token_type tok_type, ast_node_t **ou
     char *name;
     *out_func = NULL;
 
-    ast_node_t *ast_node_func = ast_node_create(1, 0, AST_FUNC_DEF);
+    ast_node_t *ast_node_func = ast_node_create(1, AST_FUNC_DEF);
     if (ast_node_func == NULL)
     {
         return ERR_INTERNAL;
@@ -766,7 +766,7 @@ static int parse_function(parser_t *parser, token_type tok_type, ast_node_t **ou
         goto error;
     }
 
-    ast_node_t *ast_node_func_name = ast_node_create(1, 0, AST_ID);
+    ast_node_t *ast_node_func_name = ast_node_create(1, AST_ID);
     if (ast_node_func_name == NULL)
     {
         free(name);
@@ -855,7 +855,7 @@ int parser_run(parser_t *parser, ast_node_t **out_program)
         goto error;
     }
 
-    ast_node_program = ast_node_create(1, 0, AST_PROGRAM);
+    ast_node_program = ast_node_create(1, AST_PROGRAM);
     if (ast_node_program == NULL)
     {
         return ERR_INTERNAL;

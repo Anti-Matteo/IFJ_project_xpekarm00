@@ -26,7 +26,7 @@ int parse_params(parser_t *p, ast_node_t **out_params)
     }
     tok_buffer_consume(&p->tb);
 
-    ast_node_t *params_arr_node = ast_node_create(tok.line, 0, AST_ARGS_PARAMS_ARRAY);
+    ast_node_t *params_arr_node = ast_node_create(tok.line, AST_ARGS_PARAMS_ARRAY);
     if (params_arr_node == NULL)
     {
         return ERR_INTERNAL;
@@ -55,8 +55,8 @@ int parse_params(parser_t *p, ast_node_t **out_params)
             return ERR_SYNTAX;
         }
 
-        ast_node_t *param_node = ast_node_create(tok.line, 0, AST_PARAM);
-        ast_node_t *id_node = ast_node_create(tok.line, 0, AST_ID);
+        ast_node_t *param_node = ast_node_create(tok.line, AST_PARAM);
+        ast_node_t *id_node = ast_node_create(tok.line, AST_ID);
 
         if (param_node == NULL || id_node == NULL)
         {
@@ -176,7 +176,7 @@ static int parse_expr_stub(parser_t *p, ast_node_t **out_expr)
     switch (tok.type)
     {
     case TOK_INT:
-        expr_node = ast_node_create(tok.line, 0, AST_INT_LIT);
+        expr_node = ast_node_create(tok.line, AST_INT_LIT);
         if (expr_node == NULL)
         {
             return ERR_INTERNAL;
@@ -186,7 +186,7 @@ static int parse_expr_stub(parser_t *p, ast_node_t **out_expr)
         break;
 
     case TOK_DOUBLE:
-        expr_node = ast_node_create(tok.line, 0, AST_DOUBLE_LIT);
+        expr_node = ast_node_create(tok.line, AST_DOUBLE_LIT);
         if (expr_node == NULL)
         {
             return ERR_INTERNAL;
@@ -196,7 +196,7 @@ static int parse_expr_stub(parser_t *p, ast_node_t **out_expr)
         break;
 
     case TOK_STRING:
-        expr_node = ast_node_create(tok.line, 0, AST_STR_LIT);
+        expr_node = ast_node_create(tok.line, AST_STR_LIT);
         if (expr_node == NULL)
         {
             return ERR_INTERNAL;
@@ -206,7 +206,7 @@ static int parse_expr_stub(parser_t *p, ast_node_t **out_expr)
         break;
 
     case TOK_ID:
-        expr_node = ast_node_create(tok.line, 0, AST_ID);
+        expr_node = ast_node_create(tok.line, AST_ID);
         if (expr_node == NULL)
         {
             return ERR_INTERNAL;
@@ -227,7 +227,7 @@ static int parse_expr_stub(parser_t *p, ast_node_t **out_expr)
             return ERR_SYNTAX;
         }
 
-        expr_node = ast_node_create(tok.line, 0, AST_UNIT_LIT);
+        expr_node = ast_node_create(tok.line, AST_UNIT_LIT);
         if (expr_node == NULL)
         {
             return ERR_INTERNAL;
@@ -260,7 +260,7 @@ int parse_args(parser_t *p, ast_node_t **out_args)
     }
     tok_buffer_consume(&p->tb);
 
-    ast_node_t *args_arr_node = ast_node_create(tok.line, 0, AST_ARGS_PARAMS_ARRAY);
+    ast_node_t *args_arr_node = ast_node_create(tok.line, AST_ARGS_PARAMS_ARRAY);
     if (args_arr_node == NULL)
     {
         return ERR_INTERNAL;

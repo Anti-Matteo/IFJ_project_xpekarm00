@@ -15,7 +15,7 @@
 /** @brief Vytvoří list AST s číslem (test spadne při selhání alokace). */
 static ast_node_t *new_leaf(int value)
 {
-    ast_node_t *node = ast_node_create(value, 0, AST_INT_LIT);
+    ast_node_t *node = ast_node_create(value, AST_INT_LIT);
     assert(node != NULL);
     node->lit_int.int_num = value;
     return node;
@@ -206,7 +206,6 @@ static void test_reduce_add(void)
     ast_node_t *sum = st.items[1].node;
     assert(sum->kind == AST_BINOP);
     assert(sum->binop.binop_operator == AST_OP_ADD);
-    assert(sum->row == 5 && sum->column == 0);
     assert(sum->binop.left_operand == e1);
     assert(sum->binop.right_operand == e2);
 
