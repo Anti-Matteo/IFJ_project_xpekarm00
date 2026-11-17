@@ -304,10 +304,10 @@ static const prec_rel_t prec_table[PS_COUNT][PS_COUNT] = {
     /* +,- */ {PR_LT, PR_LT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
     /* rel */ {PR_LT, PR_LT, PR_LT, PR_NO, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
     /* eq  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* (   */ {PR_LT, PR_NO, PR_NO, PR_NO, PR_NO, PR_LT, PR_EQ, PR_LT, PR_NO},
+    /* (   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_EQ, PR_LT, PR_NO},
     /* )   */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
     /* id  */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
-    /* $   */ {PR_LT, PR_NO, PR_NO, PR_NO, PR_NO, PR_LT, PR_NO, PR_LT, PR_OK},
+    /* $   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_OK},
 };
 
 /**
@@ -642,4 +642,85 @@ static int reduce(expr_stack_t *st)
         return ERR_INTERNAL;
     }
     return ERR_OK;
+}
+
+/**
+ * @brief Zpracuje jeden výraz precedenční analýzou a sestaví jeho podstrom AST.
+ *
+ * @param p Parser, ze kterého se čtou tokeny.
+ * @param out_expr Výstup: při úspěchu kořen podstromu výrazu, který patří volajícímu. Při chybě
+ * je NULL a rozpracovaný podstrom funkce sama uvolní.
+ * @return ERR_OK při úspěchu, ERR_LEXICAL při lexikální chybě ze scanneru, ERR_SYNTAX při chybné
+ * syntaxi výrazu včetně prázdného výrazu, ERR_INTERNAL při selhání alokace.
+ */
+int parse_expr(parser_t *p, ast_node_t **out_expr)
+{
+    assert(p != NULL);
+    assert(out_expr != NULL);
+
+    *out_expr = NULL;
+
+    expr_stack_t st;
+    if (!stack_init(&st))
+    {
+        return ERR_INTERNAL;
+    }
+
+    prec_sym_t prev = PS_END;
+    int depth = 0; /* počet otevřených závorek ve výrazu */
+    int rc = ERR_OK;
+
+    for (;;)
+    {
+        token tok;
+        rc = tok_buffer_peek(0, &p->tb, &tok);
+        if (rc != ERR_OK)
+        {
+            break;
+        }
+
+        prec_sym_t in = token_to_sym(&tok, prev, depth);
+        prec_sym_t top = st.items[stack_top_term(&st)].sym;
+        prec_rel_t rel = prec_table[top][in];
+
+        if (rel == PR_LT || rel == PR_EQ)
+        {
+            rc = shift(p, &st, &tok, in, rel == PR_LT);
+            if (rc != ERR_OK)
+            {
+                break; /* zásobník je neurčitý, z bufferu se už nečte */
+            }
+            prev = in;
+            if (in == PS_LPAR)
+            {
+                depth++;
+            }
+            else if (in == PS_RPAR)
+            {
+                depth--;
+            }
+        }
+        else if (rel == PR_GT)
+        {
+            rc = reduce(&st);
+            if (rc != ERR_OK)
+            {
+                break;
+            }
+        }
+        else if (rel == PR_OK && st.len == 2 && st.items[1].kind == ITEM_NODE)
+        {
+            stack_item_t result = stack_pop(&st);
+            *out_expr = result.node;
+            break;
+        }
+        else
+        {
+            rc = ERR_SYNTAX; /* prázdné políčko, nebo `$` bez E (prázdný výraz) */
+            break;
+        }
+    }
+
+    stack_free(&st);
+    return rc;
 }
