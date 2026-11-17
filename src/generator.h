@@ -72,7 +72,10 @@ typedef struct
  */
 typedef enum
 {
-    BUILTIN_PRINT
+    BUILTIN_PRINT,
+    BUILTIN_READ_LINE,
+    BUILTIN_READ_INT,
+    BUILTIN_READ_DOUBLE
 } builtin_id_t;
 
 /**

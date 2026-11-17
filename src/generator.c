@@ -17,6 +17,9 @@
 /** Vstavané funkcie zo špecifikácie (4). */
 static builtin_info_t builtins[] = {
     {"print", BUILTIN_PRINT, 1, AST_BUILTIN_UNIT},
+    {"readLine", BUILTIN_READ_LINE, 0, AST_BUILTIN_STRING},
+    {"readInt", BUILTIN_READ_INT, 0, AST_BUILTIN_INT},
+    {"readDouble", BUILTIN_READ_DOUBLE, 0, AST_BUILTIN_DOUBLE},
 };
 
 // dekleracia funkcii ---------------------------------------------------
@@ -40,6 +43,7 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out);
 // Vstavané funkcie
 static builtin_info_t *find_builtin(char *name);
 static void gen_print(symb_t *value);
+static void gen_read(generator_t *gen, char *read_type, char *default_value);
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args);
 // Volanie funkcii
 static ast_node_array_t *first_list(ast_node_array_t *lists);
@@ -424,6 +428,40 @@ static void gen_print(symb_t *value)
 }
 
 /**
+ * @brief readLine(): String, readInt(): Int, readDouble(): Double (4).
+ *
+ * Číta riadok vstupu inštrukciou READ.
+ * Ak je vstup chybný alebo už skončil (EOF), READ vráti nil, ale
+ * vstavané funkcie majú vrátiť prázdny reťazec, resp. 0, preto sa nil
+ * nahradí predvolenou hodnotou.
+ *
+ * Vygenerovaný kód (napr. readInt):
+ *   READ GF@$tmp1 int
+ *   JUMPIFNEQ $f$read$N GF@$tmp1 nil@nil    podarilo (nie je nil) jump
+ *   MOVE GF@$tmp1 int@0                     chyba / EOF -> 0
+ *   LABEL $f$read$N
+ *   PUSHS GF@$tmp1                          výsledok na zásobník
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param read_type Typ pre inštrukciu READ: "string", "int" alebo "float".
+ * @param default_value Konštanta, ktorá nahradí nil (napr. "int@0").
+ */
+static void gen_read(generator_t *gen, char *read_type, char *default_value)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+
+    printf("READ GF@$tmp1 %s\n", read_type);
+    // ak sa podarilo (nie je nil), preskoč náhradu
+    printf("JUMPIFNEQ $%s$read$%d GF@$tmp1 nil@nil\n", name, label);
+    // chybný vstup alebo EOF: predvolená hodnota
+    printf("MOVE GF@$tmp1 %s\n", default_value);
+    printf("LABEL $%s$read$%d\n", name, label);
+    // výsledok na zásobník, rovnako ako pri ostatných volaniach
+    printf("PUSHS GF@$tmp1\n");
+}
+
+/**
  * @brief Vygeneruje volanie vstavanej funkcie.
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param builtin Popis volanej funkcie.
@@ -451,6 +489,15 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
     {
     case BUILTIN_PRINT:
         gen_print(&arg[0]);
+        break;
+    case BUILTIN_READ_LINE:
+        gen_read(gen, "string", "string@");
+        break;
+    case BUILTIN_READ_INT:
+        gen_read(gen, "int", "int@0");
+        break;
+    case BUILTIN_READ_DOUBLE:
+        gen_read(gen, "float", "float@0x0p+0");
         break;
     }
     // TODO: ostatné vstavané funkcie
