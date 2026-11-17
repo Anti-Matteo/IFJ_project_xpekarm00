@@ -283,6 +283,33 @@ static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
     }
 }
 
+/** @brief Hodnoty precedenční tabulky */
+typedef enum
+{
+    PR_NO, /**< prázdné políčko, syntaktická chyba */
+    PR_LT, /**< `<`: vlož značku a ulož vstup (shift) */
+    PR_EQ, /**< `=`: ulož vstup bez značky (shift) */
+    PR_GT, /**< `>`: redukuj handle */
+    PR_OK  /**< `$` proti `$`: výraz je hotový */
+} prec_rel_t;
+
+/**
+ * @brief Precedenční tabulka. Řádek je nejvyšší terminál na zásobníku,
+ * sloupec je vstupní symbol.
+ */
+static const prec_rel_t prec_table[PS_COUNT][PS_COUNT] = {
+    /*          un     *,/    +,-    rel    eq     (      )      id     $ */
+    /* un  */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* *,/ */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* +,- */ {PR_LT, PR_LT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* rel */ {PR_LT, PR_LT, PR_LT, PR_NO, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* eq  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* (   */ {PR_LT, PR_NO, PR_NO, PR_NO, PR_NO, PR_LT, PR_EQ, PR_LT, PR_NO},
+    /* )   */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
+    /* id  */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
+    /* $   */ {PR_LT, PR_NO, PR_NO, PR_NO, PR_NO, PR_LT, PR_NO, PR_LT, PR_OK},
+};
+
 /**
  * @brief Vytvoří list AST z tokenu literálu nebo identifikátoru.
  *
