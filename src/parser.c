@@ -15,7 +15,7 @@
 
 static int parse_statement(parser_t *parser, ast_node_t **out_statement);
 static int parse_block(parser_t *parser, ast_node_t **out_block);
-static int parse_inline_expr_call(parser_t *parser, ast_node_t **out_expr);
+static int parse_inline_expr_or_call(parser_t *parser, ast_node_t **out_expr);
 static int parse_expr_or_call(parser_t *parser, ast_node_t **out_expr);
 
 typedef enum
@@ -336,7 +336,7 @@ static int parse_assign(parser_t *parser, ast_node_t **out_statement)
         goto error;
     }
 
-    rc = parse_inline_expr_call(parser, &ast_node_assign->assign.value);
+    rc = parse_inline_expr_or_call(parser, &ast_node_assign->assign.value);
     if (rc != ERR_OK)
     {
         goto error;
@@ -376,7 +376,7 @@ static int parse_return(parser_t *parser, ast_node_t **out_statement)
 
     if (tok.type != TOK_SEMI && tok.type != TOK_DEDENT && !tok.had_newline)
     {
-        rc = parse_inline_expr_call(parser, &ast_node_return->ret_node.value);
+        rc = parse_inline_expr_or_call(parser, &ast_node_return->ret_node.value);
         if (rc != ERR_OK)
         {
             goto error;
@@ -440,7 +440,7 @@ static int parse_def(parser_t *parser, ast_kind_t kind, ast_node_t **out_stateme
         goto error;
     }
 
-    rc = parse_inline_expr_call(parser, &ast_node_def->shared_def.value);
+    rc = parse_inline_expr_or_call(parser, &ast_node_def->shared_def.value);
     if (rc != ERR_OK)
     {
         goto error;
@@ -590,16 +590,106 @@ error:
     return rc;
 }
 
-static int parse_inline_expr_call(parser_t *parser, ast_node_t **out_expr)
-{
-    *out_expr = NULL;
-    return ERR_SYNTAX;
-}
-
 static int parse_expr_or_call(parser_t *parser, ast_node_t **out_expr)
 {
+    int rc;
     *out_expr = NULL;
-    return ERR_SYNTAX;
+    ast_node_t *ast_node_call = NULL;
+    token tok0;
+
+    rc = tok_buffer_peek(0, &parser->tb, &tok0);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    if (tok0.type == TOK_ID)
+    {
+        token tok1;
+        rc = tok_buffer_peek(1, &parser->tb, &tok1);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+
+        if (tok1.type == TOK_LPAR)
+        {
+            if (tok1.had_newline)
+            {
+                rc = ERR_SYNTAX;
+                goto error;
+            }
+
+            ast_node_call = ast_node_create(tok0.line, 0, AST_CALL);
+            if (ast_node_call == NULL)
+            {
+                rc = ERR_INTERNAL;
+                goto error;
+            }
+
+            char *name;
+            rc = tok_id_check(parser, NL_ALLOWED, &name);
+            if (rc != ERR_OK)
+            {
+                goto error;
+            }
+
+            ast_node_t *ast_node_called_expression = ast_node_create(tok0.line, 0, AST_ID);
+            if (ast_node_called_expression == NULL)
+            {
+                free(name);
+                rc = ERR_INTERNAL;
+                goto error;
+            }
+
+            ast_node_called_expression->id.name = name;
+            ast_node_call->call.called_expression = ast_node_called_expression;
+
+            ast_node_t *args = NULL;
+            rc = parse_args(parser, &args);
+            if (rc != ERR_OK)
+            {
+                goto error;
+            }
+
+            bool add_to_array_return = ast_node_array_add(&ast_node_call->call.args_array, args);
+            if (!add_to_array_return)
+            {
+                ast_node_free(args);
+                rc = ERR_INTERNAL;
+                goto error;
+            }
+
+            *out_expr = ast_node_call;
+            return ERR_OK;
+        }
+    }
+
+    return parse_expr(parser, out_expr);
+
+error:
+    ast_node_free(ast_node_call);
+    return rc;
+}
+
+static int parse_inline_expr_or_call(parser_t *parser, ast_node_t **out_expr)
+{
+    int rc;
+    *out_expr = NULL;
+    token tok;
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    rc = newline_check(NL_FORBIDDEN, tok.had_newline);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    return parse_expr_or_call(parser, out_expr);
 }
 
 static int parse_function_body(parser_t *parser, ast_node_t **out_body)
@@ -624,7 +714,7 @@ static int parse_function_body(parser_t *parser, ast_node_t **out_body)
     }
     else
     {
-        rc = parse_inline_expr_call(parser, out_body);
+        rc = parse_inline_expr_or_call(parser, out_body);
         if (rc != ERR_OK)
         {
             return rc;
@@ -639,7 +729,6 @@ static int parse_function(parser_t *parser, token_type tok_type, ast_node_t **ou
     int rc;
     char *name;
     *out_func = NULL;
-    token tok; // provizorní poté využít ten co mám předaný jako param
 
     ast_node_t *ast_node_func = ast_node_create(1, 0, AST_FUNC_DEF);
     if (ast_node_func == NULL)
