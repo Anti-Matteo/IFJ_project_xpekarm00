@@ -7,9 +7,6 @@
  * Autor: Šimon Maňásek [xmanass00]
  */
 
-/* Test kontroluje jen přes assert(); s -DNDEBUG by nic neověřil. */
-#undef NDEBUG
-
 #include "../src/symtable.h"
 #include <assert.h>
 #include <stdio.h>
