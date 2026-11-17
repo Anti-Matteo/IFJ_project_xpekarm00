@@ -359,28 +359,38 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
 /**
  * @brief Uloží aktuální token na zásobník a zkonzumuje ho.
  *
- * Při chybě zůstane zásobník beze změny a token se nekonzumuje. Řetězec
- * z tokenu už ale může být převzatý, takže po chybě se z bufferu nečte dál.
+ * Při chybě je zásobník v neurčitém stavu a řetězec z tokenu už může být převzatý.
+ * Volající proto zásobník uvolní přes stack_free a z bufferu dál nečte.
  *
  * @param p Parser, token musí být aktuální token v bufferu (nesmí být NULL).
  * @param st Zásobník (nesmí být NULL).
  * @param tok Aktuální token (nesmí být NULL).
- * @param sym Třída tokenu z token_to_sym, zatím jen `PS_ID`.
+ * @param sym Třída tokenu z token_to_sym (nesmí být `PS_END`).
+ * @param with_mark true při relaci `<`, false při `=`.
  * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace.
  */
-static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym)
+static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym, bool with_mark)
 {
     assert(p != NULL);
     assert(st != NULL);
     assert(tok != NULL);
-    assert(sym == PS_ID);
+    assert(sym < PS_END);
 
     stack_item_t item = {.kind = ITEM_TERM, .sym = sym, .tok = tok->type, .row = tok->line};
 
-    int rc = make_leaf(p, tok, &item.node);
-    if (rc != ERR_OK)
+    if (sym == PS_ID)
     {
-        return rc;
+        int rc = make_leaf(p, tok, &item.node);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+    }
+
+    if (with_mark && !stack_insert_mark(st, stack_top_term(st)))
+    {
+        ast_node_free(item.node);
+        return ERR_INTERNAL;
     }
 
     if (!stack_push(st, item))
