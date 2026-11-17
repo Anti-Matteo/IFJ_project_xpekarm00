@@ -108,8 +108,44 @@ static int tok_id_check(parser_t *parser, nl_mode nl, char **out_name)
     return ERR_OK;
 }
 
-static int parse_body_stub(parser_t *parser, ast_node_t **out_body)
+static int parse_block(parser_t *parser, ast_node_t **out_block)
 {
+}
+
+static int parse_inline_expr_call(parser_t *parser, ast_node_t **out_block)
+{
+}
+
+static int parse_expr_or_call(parser_t *parser, ast_node_t **out_block)
+{
+}
+
+static int parse_function_body(parser_t *parser, ast_node_t **out_body)
+{
+    int rc;
+    *out_body = NULL;
+    token tok;
+
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    if (tok.type == TOK_INDENT)
+    {
+        parse_block(parser, &out_body);
+    }
+    else
+    {
+        parse_inline_expr_call(parser, &out_body);
+    }
+
+    return ERR_OK;
+
+error:
+    ast_node_free(NULL);
+    return rc;
 }
 
 static int parse_function(parser_t *parser, token_type tok_type, ast_node_t **out_func)
@@ -218,7 +254,7 @@ static int parse_function(parser_t *parser, token_type tok_type, ast_node_t **ou
         goto error;
     }
 
-    rc = parse_body_stub(parser, &ast_node_func->func_def.body);
+    rc = parse_function_body(parser, &ast_node_func->func_def.body);
     if (rc != ERR_OK)
     {
         goto error;
