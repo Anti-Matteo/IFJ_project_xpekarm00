@@ -16,10 +16,11 @@
 /**
  * @brief Typ výsledku operací s tabulkou symbolů.
  */
-typedef enum {
-  SYMTABLE_OK,
-  SYMTABLE_ERR_ALREADY_EXISTS,
-  SYMTABLE_ERR_ALLOC
+typedef enum
+{
+    SYMTABLE_OK,
+    SYMTABLE_ERR_ALREADY_EXISTS,
+    SYMTABLE_ERR_ALLOC
 } symtable_result_t;
 
 /**
@@ -27,27 +28,33 @@ typedef enum {
  * @note První hodnota SYMBOL_VAR musí mít hodnotu 0, protože se využívá
  * při nulování nově alokované struktury v `symtable_insert`.
  */
-typedef enum { SYMBOL_VAR = 0, SYMBOL_FUNC } symbol_kind_t;
+typedef enum
+{
+    SYMBOL_VAR = 0,
+    SYMBOL_FUNC
+} symbol_kind_t;
 
 /**
  * @brief Datový typ symbolu
  */
-typedef enum {
-  TYPE_INT,
-  TYPE_DOUBLE,
-  TYPE_STRING,
-  TYPE_BOOL,
-  TYPE_UNIT,
-  TYPE_UNKNOWN
+typedef enum
+{
+    TYPE_INT,
+    TYPE_DOUBLE,
+    TYPE_STRING,
+    TYPE_BOOL,
+    TYPE_UNIT,
+    TYPE_UNKNOWN
 } type_t;
 
 /**
  * @brief Reprezentace jednoho parametru funkce.
  * @note Vlastnictví paměti viz `struct symbol`.
  */
-typedef struct {
-  char *name;
-  type_t type;
+typedef struct
+{
+    char *name;
+    type_t type;
 } param_t;
 
 /**
@@ -65,23 +72,28 @@ typedef struct {
  *
  * Ukazatel z `symtable_insert` zůstává platný až do `symtable_free`.
  */
-struct symbol {
-  char *name;
-  symbol_kind_t kind;
+struct symbol
+{
+    char *name;
+    symbol_kind_t kind;
 
-  union {
-    struct {
-      type_t type;
-      bool is_mutable;
-    } var;
+    union
+    {
+        struct
+        {
+            type_t type;
+            bool is_mutable;
+            size_t uid; /**< unikátní číslo deklarace, generuje scope_declare */
+        } var;
 
-    struct {
-      type_t return_type;
-      param_t *params;
-      size_t param_count;
-      bool is_defined;
-    } func;
-  } data;
+        struct
+        {
+            type_t return_type;
+            param_t *params;
+            size_t param_count;
+            bool is_defined;
+        } func;
+    } data;
 };
 typedef struct symbol symbol_t;
 typedef struct symtable symtable_t;
@@ -121,7 +133,6 @@ symbol_t *symtable_search(const symtable_t *table, const char *key);
  * @return SYMTABLE_ERR_ALREADY_EXISTS pokud klíč v tabulce již existuje.
  * @return SYMTABLE_ERR_ALLOC při selhání alokace paměti.
  */
-symtable_result_t symtable_insert(symtable_t *table, const char *key,
-                                  symbol_t **out);
+symtable_result_t symtable_insert(symtable_t *table, const char *key, symbol_t **out);
 
 #endif // SYMTABLE_H
