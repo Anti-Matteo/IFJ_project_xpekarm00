@@ -11,6 +11,7 @@
 #include <string.h>
 #include "parser_internal.h"
 #include "errors.h"
+#include "expr.h"
 
 static int parse_statement(parser_t *parser, ast_node_t **out_statement);
 static int parse_block(parser_t *parser, ast_node_t **out_block);
@@ -178,17 +179,125 @@ error:
     ast_node_free(ast_node_expr_stmt);
     return rc;
 }
+static int parse_condition(parser_t *parser, ast_node_t **out_condition)
+{
+    int rc;
+    token tok;
+    *out_condition = NULL;
+
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    if (tok.had_newline)
+    {
+        return ERR_SYNTAX;
+    }
+    rc = parse_expr(parser, out_condition);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    return ERR_OK;
+}
 
 static int parse_while(parser_t *parser, ast_node_t **out_statement)
 {
+    int rc;
     *out_statement = NULL;
-    return ERR_SYNTAX;
+    ast_node_t *ast_node_while = ast_node_create(1, 0, AST_WHILE);
+    if (ast_node_while == NULL)
+    {
+        rc = ERR_INTERNAL;
+        goto error;
+    }
+
+    rc = tok_check(parser, TOK_KW_WHILE, NL_ALLOWED);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = parse_condition(parser, &ast_node_while->while_loop.condition);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = tok_check(parser, TOK_KW_DO, NL_FORBIDDEN);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = parse_block(parser, &ast_node_while->while_loop.body);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    *out_statement = ast_node_while;
+    return ERR_OK;
+
+error:
+    ast_node_free(ast_node_while);
+    return rc;
 }
 
 static int parse_if(parser_t *parser, ast_node_t **out_statement)
 {
+    int rc;
     *out_statement = NULL;
-    return ERR_SYNTAX;
+    ast_node_t *ast_node_if = ast_node_create(1, 0, AST_IF);
+    if (ast_node_if == NULL)
+    {
+        rc = ERR_INTERNAL;
+        goto error;
+    }
+
+    rc = tok_check(parser, TOK_KW_IF, NL_ALLOWED);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = parse_condition(parser, &ast_node_if->if_condition.condition);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = tok_check(parser, TOK_KW_THEN, NL_FORBIDDEN);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = parse_block(parser, &ast_node_if->if_condition.then_branch);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = tok_check(parser, TOK_KW_ELSE, NL_NEEDED);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = parse_block(parser, &ast_node_if->if_condition.else_branch);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    *out_statement = ast_node_if;
+    return ERR_OK;
+
+error:
+    ast_node_free(ast_node_if);
+    return rc;
 }
 
 static int parse_assign(parser_t *parser, ast_node_t **out_statement)
