@@ -647,6 +647,8 @@ static int reduce(expr_stack_t *st)
 /**
  * @brief Zpracuje jeden výraz precedenční analýzou a sestaví jeho podstrom AST.
  *
+ * Kontrakt (kde výraz začíná a končí) je v expr.h.
+ *
  * @param p Parser, ze kterého se čtou tokeny.
  * @param out_expr Výstup: při úspěchu kořen podstromu výrazu, který patří volajícímu. Při chybě
  * je NULL a rozpracovaný podstrom funkce sama uvolní.
@@ -669,14 +671,15 @@ int parse_expr(parser_t *p, ast_node_t **out_expr)
     prec_sym_t prev = PS_END;
     int depth = 0; /* počet otevřených závorek ve výrazu */
     int rc = ERR_OK;
+    bool done = false;
 
-    for (;;)
+    while (rc == ERR_OK && !done)
     {
         token tok;
         rc = tok_buffer_peek(0, &p->tb, &tok);
         if (rc != ERR_OK)
         {
-            break;
+            continue; /* podmínka smyčky skončí, rc nese chybu */
         }
 
         prec_sym_t in = token_to_sym(&tok, prev, depth);
@@ -686,38 +689,32 @@ int parse_expr(parser_t *p, ast_node_t **out_expr)
         if (rel == PR_LT || rel == PR_EQ)
         {
             rc = shift(p, &st, &tok, in, rel == PR_LT);
-            if (rc != ERR_OK)
+            if (rc == ERR_OK)
             {
-                break; /* zásobník je neurčitý, z bufferu se už nečte */
-            }
-            prev = in;
-            if (in == PS_LPAR)
-            {
-                depth++;
-            }
-            else if (in == PS_RPAR)
-            {
-                depth--;
+                prev = in;
+                if (in == PS_LPAR)
+                {
+                    depth++;
+                }
+                else if (in == PS_RPAR)
+                {
+                    depth--;
+                }
             }
         }
         else if (rel == PR_GT)
         {
             rc = reduce(&st);
-            if (rc != ERR_OK)
-            {
-                break;
-            }
         }
         else if (rel == PR_OK && st.len == 2 && st.items[1].kind == ITEM_NODE)
         {
             stack_item_t result = stack_pop(&st);
             *out_expr = result.node;
-            break;
+            done = true;
         }
         else
         {
-            rc = ERR_SYNTAX; /* prázdné políčko, nebo `$` bez E (prázdný výraz) */
-            break;
+            rc = ERR_SYNTAX; /* prázdné políčko, nebo `$` bez E */
         }
     }
 
