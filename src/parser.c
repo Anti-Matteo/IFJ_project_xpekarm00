@@ -1,0 +1,461 @@
+/**
+ * @file parser.c
+ * @brief Implementace parseru
+ *
+ * Projekt: Implementace překladače imperativního jazyka IFJ26
+ * Varianta: TRP-izp
+ * Autor: Matouš Pekař [xpekarm00]
+ */
+
+#include <stdlib.h>
+#include <string.h>
+#include "parser_internal.h"
+#include "errors.h"
+#include "expr.h"
+
+typedef enum
+{
+    NL_FORBIDDEN,
+    NL_ALLOWED,
+    NL_NEEDED
+} nl_mode;
+
+parser_t *parser_create(FILE *file)
+{
+    parser_t *parser = calloc(1, sizeof(parser_t));
+    if (parser == NULL)
+    {
+        return NULL;
+    }
+    tok_buffer_init(&parser->tb, file);
+    return parser;
+}
+
+void parser_destroy(parser_t *parser)
+{
+    if (parser != NULL)
+    {
+        tok_buffer_destroy(&parser->tb);
+        free(parser);
+    }
+}
+
+static int newline_check(nl_mode nl, bool had_newline)
+{
+    if (nl == NL_FORBIDDEN && had_newline)
+    {
+        return ERR_SYNTAX;
+    }
+    else if (nl == NL_NEEDED && !had_newline)
+    {
+        return ERR_SYNTAX;
+    }
+    else
+    {
+        return ERR_OK;
+    }
+}
+
+static int tok_check(parser_t *parser, token_type expected_tok, nl_mode nl)
+{
+    int rc;
+    token tok;
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    if (tok.type != expected_tok)
+    {
+        return ERR_SYNTAX;
+    }
+
+    rc = newline_check(nl, tok.had_newline);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    tok_buffer_consume(&parser->tb);
+
+    return ERR_OK;
+}
+
+static int tok_id_check(parser_t *parser, nl_mode nl, char **out_name)
+{
+    int rc;
+    *out_name = NULL;
+    token tok;
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    if (tok.type != TOK_ID)
+    {
+        return ERR_SYNTAX;
+    }
+
+    rc = newline_check(nl, tok.had_newline);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    *out_name = tok_buffer_take_str(&parser->tb);
+    tok_buffer_consume(&parser->tb);
+
+    return ERR_OK;
+}
+
+static int parse_block(parser_t *parser, ast_node_t **out_block)
+{
+    *out_block = NULL;
+    return ERR_SYNTAX;
+}
+
+static int parse_expr_or_call(parser_t *parser, ast_node_t **out_expr)
+{
+    int rc;
+    *out_expr = NULL;
+    ast_node_t *ast_node_call = NULL;
+    token tok0;
+
+    rc = tok_buffer_peek(0, &parser->tb, &tok0);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    if (tok0.type == TOK_ID)
+    {
+        token tok1;
+        rc = tok_buffer_peek(1, &parser->tb, &tok1);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+
+        if (tok1.type == TOK_LPAR)
+        {
+            if (tok1.had_newline)
+            {
+                rc = ERR_SYNTAX;
+                goto error;
+            }
+
+            ast_node_call = ast_node_create(tok0.line, 0, AST_CALL);
+            if (ast_node_call == NULL)
+            {
+                rc = ERR_INTERNAL;
+                goto error;
+            }
+
+            char *name;
+            rc = tok_id_check(parser, NL_ALLOWED, &name);
+            if (rc != ERR_OK)
+            {
+                goto error;
+            }
+
+            ast_node_t *ast_node_called_expression = ast_node_create(tok0.line, 0, AST_ID);
+            if (ast_node_called_expression == NULL)
+            {
+                free(name);
+                rc = ERR_INTERNAL;
+                goto error;
+            }
+
+            ast_node_called_expression->id.name = name;
+            ast_node_call->call.called_expression = ast_node_called_expression;
+
+            ast_node_t *args = NULL;
+            rc = parse_args(parser, &args);
+            if (rc != ERR_OK)
+            {
+                goto error;
+            }
+
+            bool add_to_array_return = ast_node_array_add(&ast_node_call->call.args_array, args);
+            if (!add_to_array_return)
+            {
+                ast_node_free(args);
+                rc = ERR_INTERNAL;
+                goto error;
+            }
+
+            *out_expr = ast_node_call;
+            return ERR_OK;
+        }
+    }
+
+    return parse_expr(parser, out_expr);
+
+error:
+    ast_node_free(ast_node_call);
+    return rc;
+}
+
+static int parse_inline_expr_or_call(parser_t *parser, ast_node_t **out_expr)
+{
+    int rc;
+    *out_expr = NULL;
+    token tok;
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    rc = newline_check(NL_FORBIDDEN, tok.had_newline);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    return parse_expr_or_call(parser, out_expr);
+}
+
+static int parse_function_body(parser_t *parser, ast_node_t **out_body)
+{
+    int rc;
+    *out_body = NULL;
+    token tok;
+
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    if (tok.type == TOK_INDENT)
+    {
+        rc = parse_block(parser, out_body);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+    }
+    else
+    {
+        rc = parse_inline_expr_or_call(parser, out_body);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+    }
+
+    return ERR_OK;
+}
+
+static int parse_function(parser_t *parser, token_type tok_type, ast_node_t **out_func)
+{
+    int rc;
+    char *name;
+    *out_func = NULL;
+    token tok; // provizorní poté využít ten co mám předaný jako param
+
+    ast_node_t *ast_node_func = ast_node_create(1, 0, AST_FUNC_DEF);
+    if (ast_node_func == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
+    if (tok_type == TOK_MAIN)
+    {
+        rc = tok_check(parser, TOK_MAIN, NL_NEEDED);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        rc = tok_check(parser, TOK_KW_DEF, NL_ALLOWED);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+        ast_node_func->func_def.is_main = true;
+    }
+    else
+    {
+        rc = tok_check(parser, TOK_KW_DEF, NL_NEEDED);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+    }
+
+    rc = tok_id_check(parser, NL_FORBIDDEN, &name);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    ast_node_t *ast_node_func_name = ast_node_create(1, 0, AST_ID);
+    if (ast_node_func_name == NULL)
+    {
+        free(name);
+        rc = ERR_INTERNAL;
+        goto error;
+    }
+    ast_node_func_name->id.name = name;
+    ast_node_func->func_def.func_name = ast_node_func_name;
+
+    ast_node_t *params = NULL;
+    rc = parse_params(parser, &params);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    bool add_to_array_return = ast_node_array_add(&ast_node_func->func_def.params_array, params);
+    if (!add_to_array_return)
+    {
+        ast_node_free(params);
+        rc = ERR_INTERNAL;
+        goto error;
+    }
+
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    if (tok.type == TOK_COLON)
+    {
+        rc = tok_check(parser, TOK_COLON, NL_FORBIDDEN);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        rc = tok_buffer_peek(0, &parser->tb, &tok);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+        if (tok.had_newline)
+        {
+            rc = ERR_SYNTAX;
+            goto error;
+        }
+
+        rc = parse_type(parser, &ast_node_func->func_def.return_type);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+    }
+
+    rc = tok_check(parser, TOK_ASSIGN, NL_FORBIDDEN);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = parse_function_body(parser, &ast_node_func->func_def.body);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    *out_func = ast_node_func;
+    return ERR_OK;
+
+error:
+    ast_node_free(ast_node_func);
+    return rc;
+}
+
+int parser_run(parser_t *parser, ast_node_t **out_program)
+{
+    int rc;
+    *out_program = NULL;
+    ast_node_t *ast_node_program = NULL;
+    //----------Prolog check----------
+    rc = tok_check(parser, TOK_KW_IMPORT, NL_ALLOWED);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    char *name;
+    rc = tok_id_check(parser, NL_FORBIDDEN, &name);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    if (strcmp(name, "ifj26") != 0)
+    {
+        free(name);
+        return ERR_SYNTAX;
+    }
+    free(name);
+
+    rc = tok_check(parser, TOK_PERIOD, NL_FORBIDDEN);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    rc = tok_check(parser, TOK_STAR, NL_FORBIDDEN);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    ast_node_program = ast_node_create(1, 0, AST_PROGRAM);
+    if (ast_node_program == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
+    //----------function check----------
+    while (true)
+    {
+        token tok;
+
+        rc = tok_buffer_peek(0, &parser->tb, &tok);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        if (tok.type != TOK_MAIN && tok.type != TOK_KW_DEF)
+        {
+            break;
+        }
+
+        ast_node_t *func = NULL;
+        rc = parse_function(parser, tok.type, &func);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        bool add_to_array_return = ast_node_array_add(&ast_node_program->program.body, func);
+        if (!add_to_array_return)
+        {
+            ast_node_free(func);
+            rc = ERR_INTERNAL;
+            goto error;
+        }
+    }
+
+    // End of file check
+    rc = tok_check(parser, TOK_EOF, NL_ALLOWED);
+    if (rc != ERR_OK)
+    {
+        goto error;
+    }
+
+    *out_program = ast_node_program;
+
+    return ERR_OK;
+error:
+    ast_node_free(ast_node_program);
+    return rc;
+}
