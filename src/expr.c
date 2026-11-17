@@ -647,8 +647,6 @@ static int reduce(expr_stack_t *st)
 /**
  * @brief Zpracuje jeden výraz precedenční analýzou a sestaví jeho podstrom AST.
  *
- * Kontrakt (kde výraz začíná a končí) je v expr.h.
- *
  * @param p Parser, ze kterého se čtou tokeny.
  * @param out_expr Výstup: při úspěchu kořen podstromu výrazu, který patří volajícímu. Při chybě
  * je NULL a rozpracovaný podstrom funkce sama uvolní.
