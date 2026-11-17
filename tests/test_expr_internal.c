@@ -1,6 +1,6 @@
 /**
  * @file test_expr_internal.c
- * @brief Test statických funkcí parseru výrazů.
+ * @brief Test statických funkcí parseru výrazů: zásobník a reduce.
  *
  * Projekt: Implementace překladače imperativního jazyka IFJ26
  * Varianta: TRP-izp
@@ -55,6 +55,12 @@ static stack_item_t leaf_item(int value)
 static stack_item_t term_item(prec_sym_t sym, token_type tok, int row)
 {
     return (stack_item_t){.kind = ITEM_TERM, .sym = sym, .tok = tok, .row = row};
+}
+
+/** @brief Položka se značkou začátku handle. */
+static stack_item_t mark_item(void)
+{
+    return (stack_item_t){.kind = ITEM_MARK};
 }
 
 /* --- Zásobník --- */
@@ -178,6 +184,91 @@ static void test_insert_mark_grows(void)
     stack_free(&st);
 }
 
+/* --- Redukce --- */
+
+/** @brief reduce na `E + E`: jeden uzel, který převezme oba podstromy. */
+static void test_reduce_add(void)
+{
+    expr_stack_t st = new_stack();
+    ast_node_t *e1 = new_leaf(1);
+    ast_node_t *e2 = new_leaf(2);
+    push(&st, mark_item());
+    push(&st, node_item(e1));
+    push(&st, term_item(PS_ADD, TOK_PLUS, 5));
+    push(&st, node_item(e2));
+
+    int rc = reduce(&st);
+    assert(rc == ERR_OK);
+    assert(st.len == 2); /* zbylo `$ E` */
+    assert(st.items[0].sym == PS_END);
+    assert(st.items[1].kind == ITEM_NODE);
+
+    ast_node_t *sum = st.items[1].node;
+    assert(sum->kind == AST_BINOP);
+    assert(sum->binop.binop_operator == AST_OP_ADD);
+    assert(sum->row == 5 && sum->column == 0);
+    assert(sum->binop.left_operand == e1);
+    assert(sum->binop.right_operand == e2);
+
+    stack_free(&st);
+}
+
+/** @brief reduce zredukuje jen handle nad nejvyšší značkou: `1 + 2 * 3`. */
+static void test_reduce_keeps_lower_handle(void)
+{
+    expr_stack_t st = new_stack();
+    ast_node_t *e1 = new_leaf(1);
+    ast_node_t *e2 = new_leaf(2);
+    ast_node_t *e3 = new_leaf(3);
+    push(&st, mark_item());
+    push(&st, node_item(e1));
+    push(&st, term_item(PS_ADD, TOK_PLUS, 1));
+    push(&st, mark_item());
+    push(&st, node_item(e2));
+    push(&st, term_item(PS_MUL, TOK_STAR, 1));
+    push(&st, node_item(e3));
+
+    int rc = reduce(&st);
+    assert(rc == ERR_OK);
+    assert(st.len == 5); /* `$ < E1 + E(2*3)` */
+    assert(st.items[1].kind == ITEM_MARK);
+    assert(st.items[2].node == e1);
+    assert(st.items[3].kind == ITEM_TERM && st.items[3].sym == PS_ADD);
+    ast_node_t *product = st.items[4].node;
+    assert(product->kind == AST_BINOP);
+    assert(product->binop.binop_operator == AST_OP_MUL);
+    assert(product->binop.left_operand == e2);
+    assert(product->binop.right_operand == e3);
+
+    rc = reduce(&st);
+    assert(rc == ERR_OK);
+    assert(st.len == 2);
+    ast_node_t *sum = st.items[1].node;
+    assert(sum->binop.binop_operator == AST_OP_ADD);
+    assert(sum->binop.left_operand == e1);
+    assert(sum->binop.right_operand == product);
+
+    stack_free(&st);
+}
+
+/** @brief Neplatný handle `E +` je chyba a zásobník zůstane beze změny. */
+static void test_reduce_invalid_handle(void)
+{
+    expr_stack_t st = new_stack();
+    ast_node_t *e1 = new_leaf(1);
+    push(&st, mark_item());
+    push(&st, node_item(e1));
+    push(&st, term_item(PS_ADD, TOK_PLUS, 1));
+
+    int rc = reduce(&st);
+    assert(rc == ERR_SYNTAX);
+    assert(st.len == 4);
+    assert(st.items[1].kind == ITEM_MARK);
+    assert(st.items[2].node == e1);
+
+    stack_free(&st);
+}
+
 int main(void)
 {
     test_stack_init_free();
@@ -186,6 +277,9 @@ int main(void)
     test_insert_mark_shifts_nodes();
     test_insert_mark_at_top();
     test_insert_mark_grows();
+    test_reduce_add();
+    test_reduce_keeps_lower_handle();
+    test_reduce_invalid_handle();
 
     puts("test_expr_internal: OK");
     return 0;
