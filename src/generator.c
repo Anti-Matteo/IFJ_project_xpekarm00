@@ -20,6 +20,10 @@ static builtin_info_t builtins[] = {
     {"readLine", BUILTIN_READ_LINE, 0, AST_BUILTIN_STRING},
     {"readInt", BUILTIN_READ_INT, 0, AST_BUILTIN_INT},
     {"readDouble", BUILTIN_READ_DOUBLE, 0, AST_BUILTIN_DOUBLE},
+    {"toStr", BUILTIN_TO_STR, 1, AST_BUILTIN_STRING},
+    {"toInt", BUILTIN_TO_INT, 1, AST_BUILTIN_INT},
+    {"strLength", BUILTIN_STR_LENGTH, 1, AST_BUILTIN_INT},
+    {"chr", BUILTIN_CHR, 1, AST_BUILTIN_STRING},
 };
 
 // dekleracia funkcii ---------------------------------------------------
@@ -44,6 +48,10 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out);
 static builtin_info_t *find_builtin(char *name);
 static void gen_print(symb_t *value);
 static void gen_read(generator_t *gen, char *read_type, char *default_value);
+static int gen_to_str(symb_t *value);
+static void gen_to_int(symb_t *value);
+static void gen_str_length(symb_t *value);
+static void gen_chr(symb_t *code);
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args);
 // Volanie funkcii
 static ast_node_array_t *first_list(ast_node_array_t *lists);
@@ -462,6 +470,86 @@ static void gen_read(generator_t *gen, char *read_type, char *default_value)
 }
 
 /**
+ * @brief toStr(value): String.
+ *
+ * Prevod závisí od typu hodnoty:
+ *   Int    -> INT2STRS
+ *   Double -> FLOAT2STRS
+ *   String -> bez zmeny
+ *   Unit   -> "()"
+ *
+ * @param value Argument funkcie.
+ * @return ERR_OK, alebo ERR_INTERNAL pri neznámom type.
+ */
+static int gen_to_str(symb_t *value)
+{
+    switch (value->type)
+    {
+    case AST_BUILTIN_INT:
+        push_symb(value);
+        printf("INT2STRS\n");
+        break;
+    case AST_BUILTIN_DOUBLE:
+        push_symb(value);
+        printf("FLOAT2STRS\n");
+        break;
+    case AST_BUILTIN_STRING:
+        push_symb(value);
+        break;
+    case AST_BUILTIN_UNIT:
+        printf("PUSHS string@()\n");
+        break;
+    default:
+        return ERR_INTERNAL;
+    }
+    return ERR_OK;
+}
+
+/**
+ * @brief toInt(value: Double): Int.
+ *
+ * Desatinná časť sa oreže.
+ *
+ * @param value Argument funkcie.
+ */
+static void gen_to_int(symb_t *value)
+{
+    push_symb(value);
+    if (value->type == AST_BUILTIN_DOUBLE)
+        printf("FLOAT2INTS\n");
+}
+
+/**
+ * @brief strLength(value: String): Int.
+ *
+ * Inštrukcia STRLEN nemá zásobníkovú verziu, preto sa dĺžka uloží
+ * do GF@$tmp1 a odtiaľ na zásobník.
+ *
+ * @param value Argument funkcie.
+ */
+static void gen_str_length(symb_t *value)
+{
+    printf("STRLEN GF@$tmp1 ");
+    print_symb(value);
+    printf("\n");
+    printf("PUSHS GF@$tmp1\n");
+}
+
+/**
+ * @brief chr(code: Int): String.
+ *
+ * Kód 0-127 prevedie na jednoznakový reťazec.
+ * Iná hodnota je behová chyba, ktorú ohlási samotná inštrukcia.
+ *
+ * @param code Argument funkcie.
+ */
+static void gen_chr(symb_t *code)
+{
+    push_symb(code);
+    printf("INT2CHARS\n");
+}
+
+/**
  * @brief Vygeneruje volanie vstavanej funkcie.
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param builtin Popis volanej funkcie.
@@ -498,6 +586,17 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
         break;
     case BUILTIN_READ_DOUBLE:
         gen_read(gen, "float", "float@0x0p+0");
+        break;
+    case BUILTIN_TO_STR:
+        return gen_to_str(&arg[0]);
+    case BUILTIN_TO_INT:
+        gen_to_int(&arg[0]);
+        break;
+    case BUILTIN_STR_LENGTH:
+        gen_str_length(&arg[0]);
+        break;
+    case BUILTIN_CHR:
+        gen_chr(&arg[0]);
         break;
     }
     // TODO: ostatné vstavané funkcie
