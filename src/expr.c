@@ -527,3 +527,51 @@ static int make_unit(const stack_item_t *lpar, ast_node_t **out)
     *out = node;
     return ERR_OK;
 }
+
+/**
+ * @brief Z handle nad značkou na indexu `mark` sestaví uzel AST.
+ *
+ * Zásobník nemění, potomky přebírá jen ukazatelem. Po úspěchu je volající
+ * odebere přes stack_pop, aby je stack_free neuvolnil dvakrát.
+ *
+ * @param st Zásobník (nesmí být NULL).
+ * @param mark Index značky `<`, nad ní musí ležet alespoň jedna položka.
+ * @param out Výstup, při chybě NULL.
+ * @return ERR_OK při úspěchu, ERR_SYNTAX při neplatném tvaru handle, ERR_INTERNAL při selhání
+ * alokace.
+ */
+static int handle_to_node(const expr_stack_t *st, size_t mark, ast_node_t **out)
+{
+    assert(st != NULL);
+    assert(mark + 1 < st->len);
+    assert(out != NULL);
+
+    *out = NULL;
+
+    const stack_item_t *h = &st->items[mark + 1];
+    size_t n = st->len - mark - 1;
+
+    if (n == 1 && is_term(&h[0], PS_ID))
+    {
+        *out = h[0].node; /* list vznikl už při shiftu */
+        return ERR_OK;
+    }
+    if (n == 2 && is_term(&h[0], PS_UN) && is_node(&h[1]))
+    {
+        return make_unop(&h[0], &h[1], out);
+    }
+    if (n == 2 && is_term(&h[0], PS_LPAR) && is_term(&h[1], PS_RPAR))
+    {
+        return make_unit(&h[0], out);
+    }
+    if (n == 3 && is_node(&h[0]) && is_binary_op(&h[1]) && is_node(&h[2]))
+    {
+        return make_binop(&h[0], &h[1], &h[2], out);
+    }
+    if (n == 3 && is_term(&h[0], PS_LPAR) && is_node(&h[1]) && is_term(&h[2], PS_RPAR))
+    {
+        *out = h[1].node; /* závorky jen zmizí */
+        return ERR_OK;
+    }
+    return ERR_SYNTAX;
+}
