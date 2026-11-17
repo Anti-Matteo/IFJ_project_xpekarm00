@@ -73,7 +73,9 @@ void scope_pop(scope_stack_t *stack);
  *
  * Duplicita se hledá jen v tomto bloku, takže shadowing není chyba.
  * Nová proměnná má `var.type == TYPE_UNKNOWN` a `is_mutable == false`. Parser
- * musí nastavit typ a u `var` i `is_mutable`.
+ * musí nastavit typ a u `var` i `is_mutable`. Dostane i `var.uid`: číslo
+ * unikátní pro každou úspěšnou deklaraci v rámci zásobníku, po scope_pop se
+ * znovu nepoužije.
  *
  * @param stack Ukazatel na zásobník (nesmí být NULL, hloubka musí být > 0).
  * @param name Jméno symbolu (nesmí být NULL).
@@ -83,12 +85,11 @@ void scope_pop(scope_stack_t *stack);
  * @return SYMTABLE_ERR_ALREADY_EXISTS při duplicitě v tomto bloku (chyba 4).
  * @return SYMTABLE_ERR_ALLOC při selhání alokace.
  */
-symtable_result_t scope_declare(scope_stack_t *stack, const char *name,
-                                symbol_t **out);
+symtable_result_t scope_declare(scope_stack_t *stack, const char *name, symbol_t **out);
 
 /**
- * @brief Vyhledá symbol od nejvnitřnějšího bloku směrem k nejvnějšímu,
- * a nakonec v tabulce globálních funkcí.
+ * @brief Vyhledá symbol od nejvnitřnějšího bloku ke dnu zásobníku a nakonec
+ * v tabulce globálních funkcí.
  *
  * Vrací první nález, takže lokální symbol překrývá funkci stejného jména.
  *
@@ -113,8 +114,7 @@ symbol_t *scope_lookup(const scope_stack_t *stack, const char *name);
  * @return SYMTABLE_ERR_ALREADY_EXISTS při redefinici funkce (chyba 4).
  * @return SYMTABLE_ERR_ALLOC při selhání alokace.
  */
-symtable_result_t scope_declare_function(scope_stack_t *stack, const char *name,
-                                         symbol_t **out);
+symtable_result_t scope_declare_function(scope_stack_t *stack, const char *name, symbol_t **out);
 
 /**
  * @brief Vyhledá globální funkci jen v tabulce funkcí, proměnné ignoruje.
