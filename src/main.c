@@ -8,31 +8,34 @@
  */
 
 #include "errors.h"
-#include "expr.h"
 #include "ast.h"
 #include "parser.h"
+#include "semantic.h"
 #include <stdio.h>
 
-int main(int argc, char *argv[])
+int main(void)
 {
     int rc;
+    ast_node_t *program = NULL;
     parser_t *parser = parser_create(stdin);
     if (parser == NULL)
     {
-        return ERR_INTERNAL;
+        rc = ERR_INTERNAL;
+        goto end;
     }
-    ast_node_t *program = NULL;
+
     rc = parser_run(parser, &program);
-    if (rc != ERR_OK)
+    if (rc == ERR_OK)
     {
-        return rc;
+        rc = semantic_run(program);
+        if (rc == ERR_OK)
+        {
+            // zavolej generátor kodu a výsledek dej na stdout
+        }
     }
-    else
-    {
-        // zavolej sematniku
-        // zavolej gen kodu a výsledek dej na
-    }
+
+end:
     parser_destroy(parser);
     ast_node_free(program);
-    return ERR_OK;
+    return rc;
 }
