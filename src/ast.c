@@ -12,7 +12,7 @@
 #include <string.h>
 
 /* sdílené typové uzly pro vestavěné typy
- * Pozice (row, column) je 0, protože tyto uzly nepocházejí ze zdrojáku. */
+ * Pozice (row) je 0, protože tyto uzly nepocházejí ze zdrojáku. */
 ast_node_t ast_type_int = {.kind = AST_TYPE_NAMED,
                            .type_named = {.builtin = AST_BUILTIN_INT, .name = NULL}};
 
@@ -77,7 +77,7 @@ void ast_node_array_free(ast_node_array_t *node_array)
 }
 
 /** @brief Vytvoří nový vynulovaný uzel. */
-ast_node_t *ast_node_create(int row, int column, ast_kind_t kind)
+ast_node_t *ast_node_create(int row, ast_kind_t kind)
 {
     ast_node_t *new_node = calloc(1, sizeof(ast_node_t));
     if (new_node == NULL)
@@ -85,7 +85,6 @@ ast_node_t *ast_node_create(int row, int column, ast_kind_t kind)
 
     new_node->kind = kind;
     new_node->row = row;
-    new_node->column = column;
     return new_node;
 }
 

@@ -66,7 +66,7 @@ static char *copy_str(const char *s)
 
 static ast_node_t *new_node(ast_kind_t kind)
 {
-    return require(ast_node_create(1, 1, kind));
+    return require(ast_node_create(1, kind));
 }
 
 /** Přidá uzel do pole; selhání přidání je v testu fatální. */
@@ -216,17 +216,16 @@ static void test_array_free_empty(void)
 
 static void test_node_create(void)
 {
-    ast_node_t *n = require(ast_node_create(12, 34, AST_IF));
+    ast_node_t *n = require(ast_node_create(12, AST_IF));
     CHECK(n->kind == AST_IF, "create: kind je nastavený");
     CHECK(n->row == 12, "create: row je nastavený");
-    CHECK(n->column == 34, "create: column je nastavený");
     CHECK(n->data_type == NULL, "create: data_type je NULL");
     CHECK(n->if_condition.condition == NULL && n->if_condition.then_branch == NULL &&
               n->if_condition.else_branch == NULL,
           "create: potomci jsou NULL");
     ast_node_free(n);
 
-    ast_node_t *b = require(ast_node_create(1, 1, AST_BLOCK));
+    ast_node_t *b = require(ast_node_create(1, AST_BLOCK));
     CHECK(b->block.statements.capacity == 0 && b->block.statements.node_count == 0 &&
               b->block.statements.data_items == NULL,
           "create: pole ve větvi je prázdné (stav po init)");

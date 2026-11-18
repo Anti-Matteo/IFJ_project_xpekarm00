@@ -160,7 +160,6 @@ typedef struct
 struct ast_node
 {
     ast_kind_t kind;            /**< druh uzlu, určuje platnou větev unie */
-    int column;                 /**< sloupec ve zdrojovém kódu */
     int row;                    /**< řádek ve zdrojovém kódu */
     struct ast_node *data_type; /**< typ výrazu, doplní sémantika */
 
@@ -334,11 +333,10 @@ bool ast_node_array_add(ast_node_array_t *node_array, ast_node_t *node);
  * @brief vytvoří uzel ast stromu, všechny ostatní položky budou vynulované a
  * všechna pole prázdná.
  * @param row řádek, na kterém se uzel nachází
- * @param column sloupec, na kterém se uzel nachází
  * @param kind druh uzlu ast stromu
  * @return Vrací ukazatel na uzel vytvořený nebo NULL při selhání alokace
  */
-ast_node_t *ast_node_create(int row, int column, ast_kind_t kind);
+ast_node_t *ast_node_create(int row, ast_kind_t kind);
 
 /**
  * @brief Uvolní rekurzivně všechny jeho podstromy, vlastní řetězec a pole

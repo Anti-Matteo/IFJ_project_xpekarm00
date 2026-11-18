@@ -41,7 +41,7 @@ int parse_type(parser_t *p, ast_node_t **out_type)
         return ERR_SYNTAX;
     }
 
-    ast_node_t *type_node = ast_node_create(tok.line, 0, AST_TYPE_NAMED);
+    ast_node_t *type_node = ast_node_create(tok.line, AST_TYPE_NAMED);
     if (type_node == NULL)
     {
         return ERR_INTERNAL;
