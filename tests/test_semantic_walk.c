@@ -52,6 +52,43 @@ static ast_node_t *make_id(const char *name)
     return n;
 }
 
+static void test_param_redefinition(void)
+{
+    printf("--- Test: Redefinice parametru uvnitr tela funkce ---\n");
+
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+
+    /* def f(a: Int): Int = { val a = 5; a } */
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id("f");
+
+    /* Vytvoření parametru 'a' */
+    ast_node_t *param_a = ast_node_create(1, AST_PARAM);
+    param_a->param.variable_name = make_id("a");
+    ast_node_array_add(&fn->func_def.params_array, param_a);
+
+    /* Tělo funkce: { val a = 5; a } */
+    ast_node_t *body_block = ast_node_create(1, AST_BLOCK);
+
+    ast_node_t *val_def = ast_node_create(1, AST_VAL_DEF);
+    val_def->shared_def.variable_name = make_id("a");
+    ast_node_t *int_5 = ast_node_create(1, AST_INT_LIT);
+    int_5->lit_int.int_num = 5;
+    val_def->shared_def.value = int_5;
+
+    ast_node_array_add(&body_block->block.statements, val_def);
+    fn->func_def.body = body_block;
+
+    ast_node_array_add(&prog->program.body, fn);
+
+    /* Spuštění analýzy, mělo by vyhodit chybu redefinice (ERR_SEM_REDEF == 4),
+       protože blok těla sdílí scope s parametry. */
+    int rc = semantic_run(prog);
+    CHECK(rc == ERR_SEMANTIC_REDEFINE, "Redefinice parametru v hlavnim tele vrati chybu 4");
+
+    ast_node_free(prog);
+}
+
 int main(void)
 {
     printf("=== Testovani kostry semantic_run a pruchodu AST ===\n");
@@ -59,7 +96,11 @@ int main(void)
     /* 1. Test ošetření neplatného vstupu */
     CHECK(semantic_run(NULL) == ERR_INTERNAL, "semantic_run(NULL) vrati ERR_INTERNAL");
 
-    /* 2. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
+    /* 2. Spuštění testu na redefinici parametru */
+    test_param_redefinition();
+
+    /* 3. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
+    printf("--- Test: Zakladni pruchod stromem a data_type ---\n");
     ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
 
     /* Funkce 1: Jednořádková funkce `def inlineFunc(): Double = 3.14` */

@@ -11,6 +11,8 @@
 #include "errors.h"
 #include "scope.h"
 #include "symtable.h"
+#include "stdio.h"
+#include "stdlib.h"
 
 #include <assert.h>
 
@@ -55,6 +57,39 @@ static type_t ast_node_to_type(const ast_node_t *type_node)
     default:
         return TYPE_UNKNOWN;
     }
+}
+
+/**
+ * @brief Přepíše jméno v uzlu AST_ID na tvar "puvodni_jmeno$uid".
+ *
+ * Uvolní původní řetězec v id_node->id.name a nahradí ho nově alokovaným.
+ * V tabulce symbolů zůstává původní jméno beze změny.
+ *
+ * @param id_node Uzel druhu AST_ID (nesmí být NULL).
+ * @param uid Unikátní identifikátor symbolu z tabulky symbolů.
+ * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace.
+ */
+static int sem_rename_id_with_uid(ast_node_t *id_node, size_t uid)
+{
+    assert(id_node != NULL && id_node->kind == AST_ID);
+    assert(id_node->id.name != NULL);
+
+    int needed = snprintf(NULL, 0, "%s$%zu", id_node->id.name, uid);
+    if (needed < 0)
+    {
+        return ERR_INTERNAL;
+    }
+
+    char *new_name = malloc((size_t)needed + 1);
+    if (new_name == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
+    snprintf(new_name, (size_t)needed + 1, "%s$%zu", id_node->id.name, uid);
+    free(id_node->id.name);
+    id_node->id.name = new_name;
+    return ERR_OK;
 }
 
 /* --- Dopředné deklarace průchodových funkcí --- */
@@ -305,7 +340,17 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
     {
         if (func_node->func_def.body->kind == AST_BLOCK)
         {
-            rc = sem_visit_block(ctx, func_node->func_def.body);
+            /* Hlavní blok těla funkce sdílí scope s parametry (nevytváří nový scope_push),
+             * takže redefinice parametru v těle funkce vyhodí chybu 4. */
+            ast_node_array_t *stmts = &func_node->func_def.body->block.statements;
+            for (size_t i = 0; i < stmts->node_count; i++)
+            {
+                rc = sem_visit_stmt(ctx, stmts->data_items[i]);
+                if (rc != ERR_OK)
+                {
+                    break;
+                }
+            }
         }
         else
         {
