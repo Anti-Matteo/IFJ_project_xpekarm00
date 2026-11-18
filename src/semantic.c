@@ -4,7 +4,7 @@
  *
  * Projekt: Implementace překladače imperativního jazyka IFJ26
  * Varianta: TRP-izp
- * Autor: Šimon Špaček [xspaces00]
+ * Autor: Šimon Špaček [xspaces00], Šimon Maňásek [xmanass00]
  */
 
 #include "semantic.h"
@@ -90,6 +90,149 @@ static int sem_rename_id_with_uid(ast_node_t *id_node, size_t uid)
     snprintf(new_name, (size_t)needed + 1, "%s$%zu", id_node->id.name, uid);
     free(id_node->id.name);
     id_node->id.name = new_name;
+    return ERR_OK;
+}
+
+/**
+ * @brief Sestaví pole parametrů funkce z jejího AST.
+ *
+ * @param func_node Uzel druhu AST_FUNC_DEF (nesmí být NULL).
+ * @param out_params Výstupní pole parametrů (nesmí být NULL).
+ * @param out_count Výstupní počet parametrů (nesmí být NULL).
+ * @return ERR_OK při úspěchu, ERR_SEMANTIC_UNDEFINED při neznámém typu,
+ * ERR_SEMANTIC_REDEFINE při duplicitním jménu, ERR_INTERNAL při selhání
+ * alokace nebo uzlu jiného druhu než AST_PARAM.
+ */
+static int sem_build_params(ast_node_t *func_node, param_t **out_params, size_t *out_count)
+{
+    assert(func_node != NULL && func_node->kind == AST_FUNC_DEF);
+    assert(out_params != NULL && out_count != NULL);
+
+    *out_params = NULL;
+    *out_count = 0;
+
+    if (func_node->func_def.params_array.node_count == 0)
+    {
+        return ERR_OK;
+    }
+
+    /* TODO: Čte se jen první seznam parametrů, další seznamy (FUNEXP) chybí. */
+    ast_node_array_t *list =
+        &func_node->func_def.params_array.data_items[0]->params_args_array.list_array;
+    size_t count = list->node_count;
+    if (count == 0)
+    {
+        return ERR_OK;
+    }
+
+    param_t *params = calloc(count, sizeof(param_t));
+    if (params == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
+    int rc = ERR_OK;
+    for (size_t i = 0; i < count && rc == ERR_OK; i++)
+    {
+        ast_node_t *param = list->data_items[i];
+        if (param == NULL || param->kind != AST_PARAM)
+        {
+            rc = ERR_INTERNAL;
+            break;
+        }
+
+        const char *name = param->param.variable_name->id.name;
+        params[i].type = ast_node_to_type(param->param.declared_type);
+        if (params[i].type == TYPE_UNKNOWN)
+        {
+            rc = ERR_SEMANTIC_UNDEFINED;
+            break;
+        }
+
+        for (size_t j = 0; j < i; j++)
+        {
+            if (strcmp(params[j].name, name) == 0)
+            {
+                rc = ERR_SEMANTIC_REDEFINE;
+                break;
+            }
+        }
+        if (rc != ERR_OK)
+        {
+            break;
+        }
+
+        size_t len = strlen(name) + 1;
+        params[i].name = malloc(len);
+        if (params[i].name == NULL)
+        {
+            rc = ERR_INTERNAL;
+            break;
+        }
+        memcpy(params[i].name, name, len);
+    }
+
+    if (rc != ERR_OK)
+    {
+        for (size_t i = 0; i < count; i++)
+        {
+            free(params[i].name);
+        }
+        free(params);
+        return rc;
+    }
+
+    *out_params = params;
+    *out_count = count;
+    return ERR_OK;
+}
+
+/**
+ * @brief Zaregistruje hlavičku uživatelské funkce do tabulky funkcí.
+ *
+ * @param ctx Kontext analýzy (nesmí být NULL).
+ * @param func_node Uzel druhu AST_FUNC_DEF (nesmí být NULL).
+ * @return ERR_OK při úspěchu, ERR_SEMANTIC_REDEFINE při redefinici funkce
+ * nebo duplicitním jménu parametru, ERR_SEMANTIC_UNDEFINED při neznámém typu
+ * parametru nebo návratového typu, ERR_INTERNAL při selhání alokace.
+ */
+static int sem_register_func_header(sem_ctx_t *ctx, ast_node_t *func_node)
+{
+    assert(ctx != NULL);
+    assert(func_node != NULL && func_node->kind == AST_FUNC_DEF);
+
+    symbol_t *sym = NULL;
+    symtable_result_t res =
+        scope_declare_function(ctx->scopes, func_node->func_def.func_name->id.name, &sym);
+    if (res == SYMTABLE_ERR_ALREADY_EXISTS)
+    {
+        return ERR_SEMANTIC_REDEFINE;
+    }
+    if (res != SYMTABLE_OK)
+    {
+        return ERR_INTERNAL;
+    }
+
+    if (func_node->func_def.return_type != NULL)
+    {
+        type_t type = ast_node_to_type(func_node->func_def.return_type);
+        if (type == TYPE_UNKNOWN)
+        {
+            return ERR_SEMANTIC_UNDEFINED;
+        }
+        sym->data.func.return_type = type;
+    }
+
+    param_t *params = NULL;
+    size_t count = 0;
+    int rc = sem_build_params(func_node, &params, &count);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    sym->data.func.params = params;
+    sym->data.func.param_count = count;
     return ERR_OK;
 }
 
@@ -642,7 +785,7 @@ int semantic_run(ast_node_t *program)
     rc = sem_register_builtins(&ctx);
     if (rc != ERR_OK)
     {
-        return rc;
+        goto cleanup;
     }
 
     for (size_t i = 0; i < program->program.body.node_count; i++)
@@ -653,7 +796,15 @@ int semantic_run(ast_node_t *program)
             rc = ERR_INTERNAL;
             goto cleanup;
         }
-        /* TODO (IFJ-45): scope_declare_function pro každý AST_FUNC_DEF */
+
+        if (item->kind == AST_FUNC_DEF)
+        {
+            rc = sem_register_func_header(&ctx, item);
+            if (rc != ERR_OK)
+            {
+                goto cleanup;
+            }
+        }
     }
 
     /* 2. PRŮCHOD: Analýza těl funkcí */
