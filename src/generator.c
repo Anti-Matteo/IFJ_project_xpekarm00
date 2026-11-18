@@ -7,6 +7,26 @@
  * Autor: Patrik Čierňava [xciernp00]
  */
 
+/**
+ * AI:
+ * AI nástroje ktore som používal sú Gemini a Deepseek
+ *
+ * Vyslovene som zakázal generovať kód, ktorý by som mohol len prekopírovať. (Ak som sa dlho
+ * nedokázal pohnúť tak som AI požiadal o postup) Väčšina mojich promptov znela: vysvetlil som môj
+ * postup riešenia a od AI som chcel úprimné! (pri použití tohto konkretneho slova vám AI prestane
+ * na všetko "pritakávať") zhodnotenie mojich myšlienok. Potom som napísal časť kódu alebo funkciu,
+ * ktorú som mu následovne poslal na opätovné zhodnotenie a prípadné opravenie alebo doplnenie
+ * chýbajúcich podmienok so zákazom generovania kódu. Taktiež som AI používal na úpravu/vytváranie
+ * názvov premenných a funkcii (tak aby každá premenná nebola x,y,z.. )
+ *
+ * prompt: premenuj tuto funkciu, parametre a premenne z nej na nieco zmyslupne podla pdf co som ti
+ * poslal. pozorne si prejdi kod a uprimne mi povec co si o tom myslis.. treba nieco
+ * upravit/doplnit. Negeneruj kod. Vsetko vysvetluj.
+ *
+ * Najviac mi AI pomohlo pri písaní DOXYGEN komentárov. (tu som ho nechal generovať text ktory som
+ * následovne nie príliš upravil a pridal k môjmu kódu)
+ */
+
 #include "generator.h"
 #include "errors.h"
 #include <stdio.h>
@@ -1054,7 +1074,7 @@ static int gen_binop(generator_t *gen, ast_node_t *expr)
         printf("NOTS\n");
         break;
     default:
-        //rozsirenie (&&, ||, ++)
+        // rozsirenie (&&, ||, ++)
         return ERR_INTERNAL;
     }
     return ERR_OK;

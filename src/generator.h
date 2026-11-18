@@ -7,6 +7,10 @@
  * Autor: Patrik Čierňava [xciernp00]
  */
 
+/**
+ * AI: popis o používaní AI je v generator.c
+ */
+
 #ifndef GENERATOR_H
 #define GENERATOR_H
 
