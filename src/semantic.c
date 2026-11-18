@@ -386,14 +386,72 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
 
     case AST_VAL_DEF:
     case AST_VAR_DEF:
+    {
+        symtable_result_t sym_result;
+        symbol_t *sym = NULL;
+        type_t final_type;
+        const char *name = node->shared_def.variable_name->id.name;
         rc = sem_visit_expr(ctx, node->shared_def.value);
         if (rc != ERR_OK)
         {
             return rc;
         }
-        /* TODO (IFJ-46): Vložit do scope_declare, využít uid ze scope pro případný shadowing */
-        return ERR_OK;
 
+        type_t real_type = ast_node_to_type(node->shared_def.value->data_type);
+        if (real_type == TYPE_UNKNOWN)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        if (node->shared_def.declared_type != NULL)
+        {
+            type_t declared_type = ast_node_to_type(node->shared_def.declared_type);
+            if (declared_type == TYPE_UNKNOWN)
+            {
+                return ERR_SEMANTIC_UNDEFINED;
+            }
+            if (real_type == declared_type ||
+                (real_type == TYPE_INT && declared_type == TYPE_DOUBLE))
+            {
+                final_type = declared_type;
+            }
+            else
+            {
+                return ERR_SEMANTIC_TYPE;
+            }
+        }
+        else
+        {
+            final_type = real_type;
+        }
+
+        if (final_type == TYPE_BOOL)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        sym_result = scope_declare(ctx->scopes, name, &sym);
+        if (sym_result == SYMTABLE_ERR_ALREADY_EXISTS)
+        {
+            return ERR_SEMANTIC_REDEFINE;
+        }
+        else if (sym_result == SYMTABLE_ERR_ALLOC)
+        {
+            return ERR_INTERNAL;
+        }
+
+        rc = sem_rename_id_with_uid(node->shared_def.variable_name, sym->data.var.uid);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+
+        sym->data.var.is_mutable = node->kind == AST_VAR_DEF;
+        sym->data.var.type = final_type;
+        node->shared_def.variable_name->data_type = type_to_ast_node(final_type);
+
+        return ERR_OK;
+    }
     case AST_ASSIGN:
         rc = sem_visit_expr(ctx, node->assign.value);
         if (rc != ERR_OK)
