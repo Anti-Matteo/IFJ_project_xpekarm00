@@ -2,7 +2,8 @@
 ifj_projekt
 
 # --- testy (prelozene binarky)
-tests/test_ast
+tests/test_*
+!tests/test_*.c
 
 # --- objektove subory
 src/*.o
