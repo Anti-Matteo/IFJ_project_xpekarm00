@@ -236,6 +236,66 @@ static int sem_register_func_header(sem_ctx_t *ctx, ast_node_t *func_node)
     return ERR_OK;
 }
 
+/**
+ * @brief Ověří, že program obsahuje právě jednu správnou funkci s @main.
+ *
+ * @param program Uzel druhu AST_PROGRAM (nesmí být NULL).
+ * @return ERR_OK při úspěchu, ERR_SEMANTIC_UNDEFINED při chybějící @main,
+ * ERR_SEMANTIC_REDEFINE při více @main, ERR_SEMANTIC_ARGUMENTS při parametrech
+ * @main, ERR_SEMANTIC_TYPE při jiném návratovém typu než Unit.
+ */
+static int sem_check_main(const ast_node_t *program)
+{
+    assert(program != NULL && program->kind == AST_PROGRAM);
+
+    const ast_node_t *main_node = NULL;
+    size_t main_count = 0;
+    for (size_t i = 0; i < program->program.body.node_count; i++)
+    {
+        const ast_node_t *item = program->program.body.data_items[i];
+        if (item == NULL)
+        {
+            return ERR_INTERNAL;
+        }
+        if (item->kind == AST_FUNC_DEF && item->func_def.is_main)
+        {
+            main_node = item;
+            main_count++;
+        }
+    }
+
+    if (main_count == 0)
+    {
+        return ERR_SEMANTIC_UNDEFINED;
+    }
+    if (main_count > 1)
+    {
+        return ERR_SEMANTIC_REDEFINE;
+    }
+
+    const ast_node_array_t *plists = &main_node->func_def.params_array;
+    for (size_t i = 0; i < plists->node_count; i++)
+    {
+        const ast_node_t *list = plists->data_items[i];
+        if (list == NULL)
+        {
+            return ERR_INTERNAL;
+        }
+        if (list->params_args_array.list_array.node_count > 0)
+        {
+            return ERR_SEMANTIC_ARGUMENTS;
+        }
+    }
+
+    const ast_node_t *ret = main_node->func_def.return_type;
+    if (ret != NULL && ast_node_to_type(ret) != TYPE_UNIT)
+    {
+        return ERR_SEMANTIC_TYPE;
+    }
+
+    return ERR_OK;
+}
+
 /* --- Dopředné deklarace průchodových funkcí --- */
 
 static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node);
@@ -805,6 +865,11 @@ int semantic_run(ast_node_t *program)
                 goto cleanup;
             }
         }
+    }
+    rc = sem_check_main(program);
+    if (rc != ERR_OK)
+    {
+        goto cleanup;
     }
 
     /* 2. PRŮCHOD: Analýza těl funkcí */
