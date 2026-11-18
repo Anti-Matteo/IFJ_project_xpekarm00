@@ -1,6 +1,6 @@
 /**
  * @file semantic.c
- * @brief Implementace sémantické analýzy, pomocí dvojtého průchodu AST.
+ * @brief Implementace sémantické analýzy.
  *
  * Projekt: Implementace překladače imperativního jazyka IFJ26
  * Varianta: TRP-izp
@@ -8,7 +8,11 @@
  */
 
 #include "semantic.h"
+#include "errors.h"
+#include "scope.h"
 #include "symtable.h"
+
+#include <assert.h>
 
 static ast_node_t *type_to_ast_node(type_t type)
 {
@@ -53,6 +57,313 @@ static type_t ast_node_to_type(const ast_node_t *type_node)
     }
 }
 
+/* --- Dopředné deklarace průchodových funkcí --- */
+
+static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node);
+static int sem_visit_block(sem_ctx_t *ctx, ast_node_t *block_node);
+static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node);
+static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node);
+
+/* --- Průchod výrazů --- */
+
+static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
+{
+    assert(ctx != NULL);
+    if (node == NULL)
+    {
+        return ERR_OK;
+    }
+
+    int rc = ERR_OK;
+
+    switch (node->kind)
+    {
+    case AST_INT_LIT:
+        node->data_type = &ast_type_int;
+        break;
+
+    case AST_DOUBLE_LIT:
+        node->data_type = &ast_type_double;
+        break;
+
+    case AST_STR_LIT:
+        node->data_type = &ast_type_string;
+        break;
+
+    case AST_BOOL_LIT:
+        node->data_type = &ast_type_boolean;
+        break;
+
+    case AST_UNIT_LIT:
+        node->data_type = &ast_type_unit;
+        break;
+
+    case AST_ID:
+        /* TODO (IFJ-46):
+         * 1. symbol_t *sym = scope_lookup(ctx->scopes, node->id.name);
+         * 2. Pokud sym == NULL nebo sym->kind != SYMBOL_VAR -> vrátit chybu 3.
+         * 3. Nastavit node->data_type = type_to_ast_node(sym->data.var.type).
+         * 4. Případně upravit node->id.name na unikátní jméno (podle uid při shadowingu). */
+        break;
+
+    case AST_UNOP:
+        rc = sem_visit_expr(ctx, node->unop.operand);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        /* TODO (IFJ-47): Typová kontrola unárního operátoru a nastavení node->data_type */
+        break;
+
+    case AST_BINOP:
+        rc = sem_visit_expr(ctx, node->binop.left_operand);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        rc = sem_visit_expr(ctx, node->binop.right_operand);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        /* TODO (IFJ-47): Typová kontrola binárního operátoru a nastavení node->data_type */
+        break;
+
+    case AST_CALL:
+        rc = sem_visit_call(ctx, node);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+
+    default:
+        return ERR_INTERNAL;
+    }
+
+    // type_to_ast_node();
+    // ast_node_to_type(); tyto dvě funkce jsou ready pro IFJ-45 a IFJ-48
+    return ERR_OK;
+}
+
+static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
+{
+    assert(call_node != NULL && call_node->kind == AST_CALL);
+    int rc = ERR_OK;
+
+    for (size_t i = 0; i < call_node->call.args_array.node_count; i++)
+    {
+        ast_node_t *args_list = call_node->call.args_array.data_items[i];
+        if (args_list == NULL || args_list->kind != AST_ARGS_PARAMS_ARRAY)
+        {
+            return ERR_INTERNAL;
+        }
+
+        ast_node_array_t *items = &args_list->params_args_array.list_array;
+        for (size_t j = 0; j < items->node_count; j++)
+        {
+            rc = sem_visit_expr(ctx, items->data_items[j]);
+            if (rc != ERR_OK)
+            {
+                return rc;
+            }
+        }
+    }
+
+    /* TODO (IFJ-48): Ověřit volanou funkci v call_node->call.called_expression,
+     * zkontrolovat argumenty a nastavit call_node->data_type */
+    return ERR_OK;
+}
+
+/* --- Průchod bloků a příkazů --- */
+
+static int sem_visit_block(sem_ctx_t *ctx, ast_node_t *block_node)
+{
+    assert(block_node != NULL && block_node->kind == AST_BLOCK);
+
+    if (!scope_push(ctx->scopes))
+    {
+        return ERR_INTERNAL;
+    }
+
+    int rc = ERR_OK;
+    ast_node_array_t *stmts = &block_node->block.statements;
+    for (size_t i = 0; i < stmts->node_count; i++)
+    {
+        rc = sem_visit_stmt(ctx, stmts->data_items[i]);
+        if (rc != ERR_OK)
+        {
+            break;
+        }
+    }
+
+    scope_pop(ctx->scopes);
+    return rc;
+}
+
+static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
+{
+    if (node == NULL)
+    {
+        return ERR_OK;
+    }
+
+    int rc = ERR_OK;
+
+    switch (node->kind)
+    {
+    case AST_BLOCK:
+        return sem_visit_block(ctx, node);
+
+    case AST_VAL_DEF:
+    case AST_VAR_DEF:
+        rc = sem_visit_expr(ctx, node->shared_def.value);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        /* TODO (IFJ-46): Vložit do scope_declare, využít uid ze scope pro případný shadowing */
+        return ERR_OK;
+
+    case AST_ASSIGN:
+        rc = sem_visit_expr(ctx, node->assign.value);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        /* TODO (IFJ-46): Zkontrolovat assign.target přes scope_lookup (existuje, je var) */
+        return ERR_OK;
+
+    case AST_RETURN:
+        if (node->ret_node.value != NULL)
+        {
+            rc = sem_visit_expr(ctx, node->ret_node.value);
+            if (rc != ERR_OK)
+            {
+                return rc;
+            }
+        }
+        /* TODO (IFJ-49): Kontrola návratového typu vůči ctx->current_func */
+        return ERR_OK;
+
+    case AST_IF:
+        rc = sem_visit_expr(ctx, node->if_condition.condition);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        /* TODO (IFJ-47): Ověřit, že condition->data_type == &ast_type_boolean */
+        rc = sem_visit_stmt(ctx, node->if_condition.then_branch);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        if (node->if_condition.else_branch != NULL)
+        {
+            rc = sem_visit_stmt(ctx, node->if_condition.else_branch);
+            if (rc != ERR_OK)
+            {
+                return rc;
+            }
+        }
+        return ERR_OK;
+
+    case AST_WHILE:
+        rc = sem_visit_expr(ctx, node->while_loop.condition);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        /* TODO (IFJ-47): Ověřit, že condition->data_type == &ast_type_boolean */
+        return sem_visit_stmt(ctx, node->while_loop.body);
+
+    case AST_EXPR_STMT:
+        return sem_visit_expr(ctx, node->expr_stmt.expression);
+
+    default:
+        return sem_visit_expr(ctx, node);
+    }
+}
+
+/* --- Průchod definice funkce --- */
+
+static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
+{
+    assert(func_node != NULL && func_node->kind == AST_FUNC_DEF);
+
+    if (!scope_push(ctx->scopes))
+    {
+        return ERR_INTERNAL;
+    }
+
+    int rc = ERR_OK;
+
+    /* TODO (IFJ-46): Registrovat parametry z func_node->func_def.params_array do otevřeného scope
+     */
+
+    if (func_node->func_def.body != NULL)
+    {
+        if (func_node->func_def.body->kind == AST_BLOCK)
+        {
+            rc = sem_visit_block(ctx, func_node->func_def.body);
+        }
+        else
+        {
+            rc = sem_visit_expr(ctx, func_node->func_def.body);
+        }
+    }
+
+    /* TODO (IFJ-49): Kontrola návratové hodnoty těla funkce a případné odvození typu */
+
+    scope_pop(ctx->scopes);
+    return rc;
+}
+
 int semantic_run(ast_node_t *program)
 {
+    if (program == NULL || program->kind != AST_PROGRAM)
+    {
+        return ERR_INTERNAL;
+    }
+
+    sem_ctx_t ctx;
+    ctx.current_func = NULL;
+    ctx.scopes = scope_init();
+    if (ctx.scopes == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
+    int rc = ERR_OK;
+
+    /* 1. PRŮCHOD: Registrace vestavěných funkcí a hlaviček uživatelských funkcí */
+    /* TODO (IFJ-45): Zavolat registraci vestavěných funkcí */
+    for (size_t i = 0; i < program->program.body.node_count; i++)
+    {
+        ast_node_t *item = program->program.body.data_items[i];
+        if (item == NULL)
+        {
+            rc = ERR_INTERNAL;
+            goto cleanup;
+        }
+        /* TODO (IFJ-45): scope_declare_function pro každý AST_FUNC_DEF */
+    }
+
+    /* 2. PRŮCHOD: Analýza těl funkcí */
+    for (size_t i = 0; i < program->program.body.node_count; i++)
+    {
+        ast_node_t *item = program->program.body.data_items[i];
+        if (item->kind == AST_FUNC_DEF)
+        {
+            rc = sem_visit_func_def(&ctx, item);
+            if (rc != ERR_OK)
+            {
+                goto cleanup;
+            }
+        }
+    }
+
+cleanup:
+    scope_free(ctx.scopes);
+    return rc;
 }

@@ -11,6 +11,15 @@
 #define SEMANTIC_H
 
 #include "ast.h"
+#include "scope.h"
+/**
+ * @brief Kontext sémantické analýzy předávaný při průchodu stromem.
+ */
+typedef struct
+{
+    scope_stack_t *scopes;  /**< Zásobník rozsahů platnosti a tabulka funkcí */
+    symbol_t *current_func; /**< Právě analyzovaná funkce (pro kontrolu return) */
+} sem_ctx_t;
 
 /**
  * @brief Provede sémantickou analýzu nad abstraktním syntaktickým stromem.
@@ -22,8 +31,7 @@
  *    - vyplňuje položku `data_type` u všech uzlů výrazů (pomocí sdílených uzlů
  *      `&ast_type_int`, `&ast_type_double`, `&ast_type_string`, `&ast_type_boolean`,
  *      `&ast_type_unit`),
- *    - jednoznačně přejmenovává překryté (shadowed) lokální proměnné pro generátor kódu,
- *    - převádí bezparametrická volání ze čtení `AST_ID` na uzel `AST_CALL`.
+ *    - jednoznačně přejmenovává překryté (shadowed) lokální proměnné pro generátor kódu.
  *
  * Při nalezení první chyby se průchod okamžitě ukončí a chybový kód se propaguje
  * nahoru. Strom `program` při chybě uvolňuje volající pomocí `ast_node_free(program)`.
