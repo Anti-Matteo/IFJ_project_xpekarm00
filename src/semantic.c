@@ -483,17 +483,7 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
     {
         if (func_node->func_def.body->kind == AST_BLOCK)
         {
-            /* Hlavní blok těla funkce sdílí scope s parametry (nevytváří nový scope_push),
-             * takže redefinice parametru v těle funkce vyhodí chybu 4. */
-            ast_node_array_t *stmts = &func_node->func_def.body->block.statements;
-            for (size_t i = 0; i < stmts->node_count; i++)
-            {
-                rc = sem_visit_stmt(ctx, stmts->data_items[i]);
-                if (rc != ERR_OK)
-                {
-                    break;
-                }
-            }
+            rc = sem_visit_block(ctx, func_node->func_def.body);
         }
         else
         {
