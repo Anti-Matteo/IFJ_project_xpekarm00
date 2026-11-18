@@ -47,9 +47,46 @@ static char *dup_str(const char *s)
 
 static ast_node_t *make_id(const char *name)
 {
-    ast_node_t *n = ast_node_create(1, 0, AST_ID);
+    ast_node_t *n = ast_node_create(1, AST_ID);
     n->id.name = dup_str(name);
     return n;
+}
+
+static void test_param_redefinition(void)
+{
+    printf("--- Test: Redefinice parametru uvnitr tela funkce ---\n");
+
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+
+    /* def f(a: Int): Int = { val a = 5; a } */
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id("f");
+
+    /* Vytvoření parametru 'a' */
+    ast_node_t *param_a = ast_node_create(1, AST_PARAM);
+    param_a->param.variable_name = make_id("a");
+    ast_node_array_add(&fn->func_def.params_array, param_a);
+
+    /* Tělo funkce: { val a = 5; a } */
+    ast_node_t *body_block = ast_node_create(1, AST_BLOCK);
+
+    ast_node_t *val_def = ast_node_create(1, AST_VAL_DEF);
+    val_def->shared_def.variable_name = make_id("a");
+    ast_node_t *int_5 = ast_node_create(1, AST_INT_LIT);
+    int_5->lit_int.int_num = 5;
+    val_def->shared_def.value = int_5;
+
+    ast_node_array_add(&body_block->block.statements, val_def);
+    fn->func_def.body = body_block;
+
+    ast_node_array_add(&prog->program.body, fn);
+
+    /* Spuštění analýzy, mělo by vyhodit chybu redefinice (ERR_SEM_REDEF == 4),
+       protože blok těla sdílí scope s parametry. */
+    int rc = semantic_run(prog);
+    CHECK(rc == ERR_SEMANTIC_REDEFINE, "Redefinice parametru v hlavnim tele vrati chybu 4");
+
+    ast_node_free(prog);
 }
 
 int main(void)
@@ -59,35 +96,39 @@ int main(void)
     /* 1. Test ošetření neplatného vstupu */
     CHECK(semantic_run(NULL) == ERR_INTERNAL, "semantic_run(NULL) vrati ERR_INTERNAL");
 
-    /* 2. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
-    ast_node_t *prog = ast_node_create(1, 0, AST_PROGRAM);
+    /* 2. Spuštění testu na redefinici parametru */
+    test_param_redefinition();
+
+    /* 3. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
+    printf("--- Test: Zakladni pruchod stromem a data_type ---\n");
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
 
     /* Funkce 1: Jednořádková funkce `def inlineFunc(): Double = 3.14` */
-    ast_node_t *fn_inline = ast_node_create(2, 0, AST_FUNC_DEF);
+    ast_node_t *fn_inline = ast_node_create(2, AST_FUNC_DEF);
     fn_inline->func_def.func_name = make_id("inlineFunc");
-    ast_node_t *dbl_lit = ast_node_create(2, 0, AST_DOUBLE_LIT);
+    ast_node_t *dbl_lit = ast_node_create(2, AST_DOUBLE_LIT);
     dbl_lit->lit_double.double_num = 3.14;
     fn_inline->func_def.body = dbl_lit;
     ast_node_array_add(&prog->program.body, fn_inline);
 
     /* Funkce 2: Bloková funkce `@main def run() = ...` */
-    ast_node_t *fn_main = ast_node_create(4, 0, AST_FUNC_DEF);
+    ast_node_t *fn_main = ast_node_create(4, AST_FUNC_DEF);
     fn_main->func_def.is_main = true;
     fn_main->func_def.func_name = make_id("run");
 
-    ast_node_t *main_block = ast_node_create(5, 0, AST_BLOCK);
+    ast_node_t *main_block = ast_node_create(5, AST_BLOCK);
     fn_main->func_def.body = main_block;
 
     /* 2a. AST_VAL_DEF: val a = 10 + -5 */
-    ast_node_t *val_def = ast_node_create(5, 0, AST_VAL_DEF);
+    ast_node_t *val_def = ast_node_create(5, AST_VAL_DEF);
     val_def->shared_def.variable_name = make_id("a");
-    ast_node_t *binop = ast_node_create(5, 0, AST_BINOP);
+    ast_node_t *binop = ast_node_create(5, AST_BINOP);
     binop->binop.binop_operator = AST_OP_ADD;
-    ast_node_t *int_10 = ast_node_create(5, 0, AST_INT_LIT);
+    ast_node_t *int_10 = ast_node_create(5, AST_INT_LIT);
     int_10->lit_int.int_num = 10;
-    ast_node_t *unop = ast_node_create(5, 0, AST_UNOP);
+    ast_node_t *unop = ast_node_create(5, AST_UNOP);
     unop->unop.unop_kind = AST_UOP_NEG;
-    ast_node_t *int_5 = ast_node_create(5, 0, AST_INT_LIT);
+    ast_node_t *int_5 = ast_node_create(5, AST_INT_LIT);
     int_5->lit_int.int_num = 5;
     unop->unop.operand = int_5;
     binop->binop.left_operand = int_10;
@@ -96,32 +137,32 @@ int main(void)
     ast_node_array_add(&main_block->block.statements, val_def);
 
     /* 2b. AST_VAR_DEF & AST_ASSIGN: var s = "ahoj"; s = "svete" */
-    ast_node_t *var_def = ast_node_create(6, 0, AST_VAR_DEF);
+    ast_node_t *var_def = ast_node_create(6, AST_VAR_DEF);
     var_def->shared_def.variable_name = make_id("s");
-    ast_node_t *str_1 = ast_node_create(6, 0, AST_STR_LIT);
+    ast_node_t *str_1 = ast_node_create(6, AST_STR_LIT);
     str_1->lit_string.string_value = dup_str("ahoj");
     var_def->shared_def.value = str_1;
     ast_node_array_add(&main_block->block.statements, var_def);
 
-    ast_node_t *assign = ast_node_create(7, 0, AST_ASSIGN);
+    ast_node_t *assign = ast_node_create(7, AST_ASSIGN);
     assign->assign.target = make_id("s");
-    ast_node_t *str_2 = ast_node_create(7, 0, AST_STR_LIT);
+    ast_node_t *str_2 = ast_node_create(7, AST_STR_LIT);
     str_2->lit_string.string_value = dup_str("svete");
     assign->assign.value = str_2;
     ast_node_array_add(&main_block->block.statements, assign);
 
     /* 2c. AST_IF & AST_WHILE & AST_CALL & AST_EXPR_STMT & AST_RETURN */
-    ast_node_t *if_node = ast_node_create(8, 0, AST_IF);
-    ast_node_t *bool_cond = ast_node_create(8, 0, AST_BOOL_LIT);
+    ast_node_t *if_node = ast_node_create(8, AST_IF);
+    ast_node_t *bool_cond = ast_node_create(8, AST_BOOL_LIT);
     bool_cond->lit_bool.bool_value = true;
     if_node->if_condition.condition = bool_cond;
 
-    ast_node_t *then_block = ast_node_create(9, 0, AST_BLOCK);
-    ast_node_t *call_stmt = ast_node_create(9, 0, AST_EXPR_STMT);
-    ast_node_t *call_node = ast_node_create(9, 0, AST_CALL);
+    ast_node_t *then_block = ast_node_create(9, AST_BLOCK);
+    ast_node_t *call_stmt = ast_node_create(9, AST_EXPR_STMT);
+    ast_node_t *call_node = ast_node_create(9, AST_CALL);
     call_node->call.called_expression = make_id("print");
-    ast_node_t *args_arr = ast_node_create(9, 0, AST_ARGS_PARAMS_ARRAY);
-    ast_node_t *arg_int = ast_node_create(9, 0, AST_INT_LIT);
+    ast_node_t *args_arr = ast_node_create(9, AST_ARGS_PARAMS_ARRAY);
+    ast_node_t *arg_int = ast_node_create(9, AST_INT_LIT);
     arg_int->lit_int.int_num = 42;
     ast_node_array_add(&args_arr->params_args_array.list_array, arg_int);
     ast_node_array_add(&call_node->call.args_array, args_arr);
@@ -129,13 +170,13 @@ int main(void)
     ast_node_array_add(&then_block->block.statements, call_stmt);
     if_node->if_condition.then_branch = then_block;
 
-    ast_node_t *else_block = ast_node_create(11, 0, AST_BLOCK);
-    ast_node_t *while_node = ast_node_create(11, 0, AST_WHILE);
-    ast_node_t *while_cond = ast_node_create(11, 0, AST_BOOL_LIT);
+    ast_node_t *else_block = ast_node_create(11, AST_BLOCK);
+    ast_node_t *while_node = ast_node_create(11, AST_WHILE);
+    ast_node_t *while_cond = ast_node_create(11, AST_BOOL_LIT);
     while_node->while_loop.condition = while_cond;
-    ast_node_t *while_body = ast_node_create(12, 0, AST_BLOCK);
-    ast_node_t *ret_node = ast_node_create(12, 0, AST_RETURN);
-    ast_node_t *unit_lit = ast_node_create(12, 0, AST_UNIT_LIT);
+    ast_node_t *while_body = ast_node_create(12, AST_BLOCK);
+    ast_node_t *ret_node = ast_node_create(12, AST_RETURN);
+    ast_node_t *unit_lit = ast_node_create(12, AST_UNIT_LIT);
     ret_node->ret_node.value = unit_lit;
     ast_node_array_add(&while_body->block.statements, ret_node);
     while_node->while_loop.body = while_body;
