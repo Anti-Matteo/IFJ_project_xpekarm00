@@ -24,6 +24,8 @@ static builtin_info_t builtins[] = {
     {"toInt", BUILTIN_TO_INT, 1, AST_BUILTIN_INT},
     {"strLength", BUILTIN_STR_LENGTH, 1, AST_BUILTIN_INT},
     {"chr", BUILTIN_CHR, 1, AST_BUILTIN_STRING},
+    {"subStr", BUILTIN_SUB_STR, 3, AST_BUILTIN_STRING},
+    {"ord", BUILTIN_ORD, 2, AST_BUILTIN_INT},
 };
 
 // dekleracia funkcii ---------------------------------------------------
@@ -44,6 +46,7 @@ static void print_string(char *text);
 static void print_symb(symb_t *symb);
 static void push_symb(symb_t *symb);
 static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out);
+static void move_to_temp(char *temp, symb_t *symb);
 // Vstavané funkcie
 static builtin_info_t *find_builtin(char *name);
 static void gen_print(symb_t *value);
@@ -52,6 +55,8 @@ static int gen_to_str(symb_t *value);
 static void gen_to_int(symb_t *value);
 static void gen_str_length(symb_t *value);
 static void gen_chr(symb_t *code);
+static void gen_sub_str(generator_t *gen, symb_t *value, symb_t *start, symb_t *end);
+static void gen_ord(generator_t *gen, symb_t *value, symb_t *index);
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args);
 // Volanie funkcii
 static ast_node_array_t *first_list(ast_node_array_t *lists);
@@ -393,6 +398,18 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out)
     return ERR_OK;
 }
 
+/**
+ * @brief Vypíše inštrukciu MOVE, ktorá skopíruje operand do pomocnej premennej.
+ * @param temp Meno pomocnej premennej ("GF@$tmp1").
+ * @param symb Ukazovateľ na operand, ktorý sa má skopírovať.
+ */
+static void move_to_temp(char *temp, symb_t *symb)
+{
+    printf("MOVE %s ", temp);
+    print_symb(symb);
+    printf("\n");
+}
+
 // -----------------------------------------------------------------------
 // Vstavané funkcie
 // -----------------------------------------------------------------------
@@ -550,6 +567,97 @@ static void gen_chr(symb_t *code)
 }
 
 /**
+ * @brief subStr(value: String, start: Int, end: Int): String.
+ *
+ * Vráti znaky od indexu start po index end (ten už nie).
+ * Pri start < 0, end < 0, start > end, start >= dĺžka alebo
+ * end > dĺžka program skončí behovou chybou 40 (4).
+ *
+ * Pomocné premenné:
+ *   GF@$tmp1 = reťazec, GF@$tmp2 = aktuálny index (začína na start),
+ *   GF@$tmp3 = end, GF@$tmp4 = dĺžka, GF@$tmp5 = výsledok porovnania
+ *   alebo jeden znak, GF@$tmp6 = výsledný reťazec.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param value Reťazec.
+ * @param start Index prvého znaku.
+ * @param end Index za posledným znakom.
+ */
+static void gen_sub_str(generator_t *gen, symb_t *value, symb_t *start, symb_t *end)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+    move_to_temp("GF@$tmp1", value);
+    move_to_temp("GF@$tmp2", start);
+    move_to_temp("GF@$tmp3", end);
+    printf("STRLEN GF@$tmp4 GF@$tmp1\n");
+
+    // start < 0
+    printf("LT GF@$tmp5 GF@$tmp2 int@0\n");
+    printf("JUMPIFEQ $%s$substr$%d$error GF@$tmp5 bool@true\n", name, label);
+    // end < 0
+    printf("LT GF@$tmp5 GF@$tmp3 int@0\n");
+    printf("JUMPIFEQ $%s$substr$%d$error GF@$tmp5 bool@true\n", name, label);
+    // start > end
+    printf("GT GF@$tmp5 GF@$tmp2 GF@$tmp3\n");
+    printf("JUMPIFEQ $%s$substr$%d$error GF@$tmp5 bool@true\n", name, label);
+    // start >= dĺžka <=> !(start < dĺžka)
+    printf("LT GF@$tmp5 GF@$tmp2 GF@$tmp4\n");
+    printf("JUMPIFEQ $%s$substr$%d$error GF@$tmp5 bool@false\n", name, label);
+    // end > dĺžka
+    printf("GT GF@$tmp5 GF@$tmp3 GF@$tmp4\n");
+    printf("JUMPIFEQ $%s$substr$%d$error GF@$tmp5 bool@true\n", name, label);
+    // cyklus: dokiaľ index != end, pridá
+    printf("MOVE GF@$tmp6 string@\n");
+    printf("LABEL $%s$substr$%d$loop\n", name, label);
+    printf("JUMPIFEQ $%s$substr$%d$end GF@$tmp2 GF@$tmp3\n", name, label);
+    printf("GETCHAR GF@$tmp5 GF@$tmp1 GF@$tmp2\n");
+    printf("CONCAT GF@$tmp6 GF@$tmp6 GF@$tmp5\n");
+    printf("ADD GF@$tmp2 GF@$tmp2 int@1\n");
+    printf("JUMP $%s$substr$%d$loop\n", name, label);
+
+    printf("LABEL $%s$substr$%d$error\n", name, label);
+    printf("EXIT int@40\n");
+    printf("LABEL $%s$substr$%d$end\n", name, label);
+    printf("PUSHS GF@$tmp6\n");
+}
+
+/**
+ * @brief ord(value: String, index: Int): Int.
+ *
+ * Vráti ASCII kód znaku na indexe. Pre prázdny reťazec alebo
+ * index mimo rozsahu vráti -1 (4).
+ *
+ * Pomocné premenné:
+ *   GF@$tmp1 = reťazec, GF@$tmp2 = index, GF@$tmp3 = dĺžka,
+ *   GF@$tmp4 = výsledok porovnania, GF@$tmp5 = výsledok.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param value Reťazec.
+ * @param index Index znaku.
+ */
+static void gen_ord(generator_t *gen, symb_t *value, symb_t *index)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+
+    move_to_temp("GF@$tmp1", value);
+    move_to_temp("GF@$tmp2", index);
+    printf("MOVE GF@$tmp5 int@-1\n");
+    printf("STRLEN GF@$tmp3 GF@$tmp1\n");
+    // index < 0 -> vysledok -1
+    printf("LT GF@$tmp4 GF@$tmp2 int@0\n");
+    printf("JUMPIFEQ $%s$ord$%d GF@$tmp4 bool@true\n", name, label);
+    // index >= dĺžka -> vysledok -1
+    printf("LT GF@$tmp4 GF@$tmp2 GF@$tmp3\n");
+    printf("JUMPIFEQ $%s$ord$%d GF@$tmp4 bool@false\n", name, label);
+
+    printf("STRI2INT GF@$tmp5 GF@$tmp1 GF@$tmp2\n");
+    printf("LABEL $%s$ord$%d\n", name, label);
+    printf("PUSHS GF@$tmp5\n");
+}
+
+/**
  * @brief Vygeneruje volanie vstavanej funkcie.
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param builtin Popis volanej funkcie.
@@ -598,8 +706,13 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
     case BUILTIN_CHR:
         gen_chr(&arg[0]);
         break;
+    case BUILTIN_SUB_STR:
+        gen_sub_str(gen, &arg[0], &arg[1], &arg[2]);
+        break;
+    case BUILTIN_ORD:
+        gen_ord(gen, &arg[0], &arg[1]);
+        break;
     }
-    // TODO: ostatné vstavané funkcie
     return ERR_OK;
 }
 
@@ -941,7 +1054,7 @@ static int gen_binop(generator_t *gen, ast_node_t *expr)
         printf("NOTS\n");
         break;
     default:
-        // TODO (&&, ||, ++)
+        //rozsirenie (&&, ||, ++)
         return ERR_INTERNAL;
     }
     return ERR_OK;
@@ -1351,6 +1464,10 @@ int generate_code(ast_node_t *program)
     printf(".IFJcode26\n");
     printf("DEFVAR GF@$tmp1\n");
     printf("DEFVAR GF@$tmp2\n");
+    printf("DEFVAR GF@$tmp3\n");
+    printf("DEFVAR GF@$tmp4\n");
+    printf("DEFVAR GF@$tmp5\n");
+    printf("DEFVAR GF@$tmp6\n");
     printf("CREATEFRAME\n");
     printf("CALL $%s\n", main_func->func_def.func_name->id.name);
     printf("EXIT int@0\n");

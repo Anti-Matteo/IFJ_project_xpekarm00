@@ -79,7 +79,9 @@ typedef enum
     BUILTIN_TO_STR,
     BUILTIN_TO_INT,
     BUILTIN_STR_LENGTH,
-    BUILTIN_CHR
+    BUILTIN_CHR,
+    BUILTIN_SUB_STR,
+    BUILTIN_ORD
 } builtin_id_t;
 
 /**
