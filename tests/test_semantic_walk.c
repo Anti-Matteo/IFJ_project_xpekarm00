@@ -52,6 +52,15 @@ static ast_node_t *make_id(const char *name)
     return n;
 }
 
+static void add_main(ast_node_t *prog)
+{
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id("main");
+    fn->func_def.is_main = true;
+    fn->func_def.body = ast_node_create(1, AST_UNIT_LIT);
+    ast_node_array_add(&prog->program.body, fn);
+}
+
 /* --- Tady začínají tvé dřívější testy --- */
 
 static void test_param_shadowing(void)
@@ -83,6 +92,7 @@ static void test_param_shadowing(void)
     fn->func_def.body = body_block;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_OK, "Shadowing parametru v tele funkce je povolen (vraci OK)");
     ast_node_free(prog);
@@ -105,6 +115,7 @@ static void test_unop_type_error(void)
     fn->func_def.body = unop;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_TYPE, "Negace retezce vrati chybu typu (6)");
     ast_node_free(prog);
@@ -130,6 +141,7 @@ static void test_binop_type_error(void)
     fn->func_def.body = binop;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_TYPE, "Scitani cisla a retezce vrati chybu typu (6)");
     ast_node_free(prog);
@@ -154,6 +166,7 @@ static void test_if_condition_error(void)
     fn->func_def.body = body_block;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_TYPE, "IF s celociselnou podminkou vrati chybu typu (6)");
     ast_node_free(prog);
@@ -178,6 +191,7 @@ static void test_while_condition_error(void)
     fn->func_def.body = body_block;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_TYPE, "WHILE s retezcovou podminkou vrati chybu typu (6)");
     ast_node_free(prog);
@@ -202,6 +216,7 @@ static void test_id_undefined_error(void)
 
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_UNDEFINED, "Pouziti nedefinovane promenne vrati chybu 3");
     ast_node_free(prog);
@@ -231,6 +246,7 @@ static void test_call_undefined_error(void)
 
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_UNDEFINED, "Volani nedefinovane funkce vrati chybu 3");
     ast_node_free(prog);
