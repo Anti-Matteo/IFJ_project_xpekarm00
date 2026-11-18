@@ -169,6 +169,8 @@ void ast_node_free(ast_node_t *node)
         ast_node_array_free(&node->call.args_array);
         ast_node_free(node->call.called_expression);
         break;
+    default:
+        break;
     }
     free(node);
 }
