@@ -64,6 +64,10 @@ static void test_param_shadowing(void)
     ast_node_t *param_a = ast_node_create(1, AST_PARAM);
     param_a->param.variable_name = make_id("a");
 
+    ast_node_t *type_named = ast_node_create(1, AST_TYPE_NAMED);
+    type_named->type_named.builtin = AST_BUILTIN_INT;
+    param_a->param.declared_type = type_named;
+
     ast_node_t *params_arr = ast_node_create(1, AST_ARGS_PARAMS_ARRAY);
     ast_node_array_add(&params_arr->params_args_array.list_array, param_a);
     ast_node_array_add(&fn->func_def.params_array, params_arr);
