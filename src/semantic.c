@@ -776,7 +776,7 @@ static int register_builtin(scope_stack_t *scopes, const char *name, type_t ret_
 
     if (param_count > 0)
     {
-        sym->data.func.params = malloc(param_count * sizeof(param_t));
+        sym->data.func.params = calloc(param_count, sizeof(param_t));
         if (sym->data.func.params == NULL)
         {
             return ERR_INTERNAL;
