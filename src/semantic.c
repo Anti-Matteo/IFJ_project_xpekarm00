@@ -13,6 +13,7 @@
 #include "symtable.h"
 #include "stdio.h"
 #include "stdlib.h"
+#include "string.h"
 
 #include <assert.h>
 
@@ -134,12 +135,23 @@ static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
         break;
 
     case AST_ID:
-        /* TODO (IFJ-46):
-         * 1. symbol_t *sym = scope_lookup(ctx->scopes, node->id.name);
-         * 2. Pokud sym == NULL nebo sym->kind != SYMBOL_VAR -> vrátit chybu 3.
-         * 3. Nastavit node->data_type = type_to_ast_node(sym->data.var.type).
-         * 4. Případně upravit node->id.name na unikátní jméno (podle uid při shadowingu). */
+    {
+
+        symbol_t *sym = scope_lookup(ctx->scopes, node->id.name);
+        if (sym == NULL || sym->kind != SYMBOL_VAR)
+        {
+            return ERR_SEMANTIC_UNDEFINED;
+        }
+        node->data_type = type_to_ast_node(sym->data.var.type);
+
+        int rc = sem_rename_id_with_uid(node, sym->data.var.uid);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+
         break;
+    }
 
     case AST_UNOP:
         rc = sem_visit_expr(ctx, node->unop.operand);
@@ -147,7 +159,33 @@ static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
         {
             return rc;
         }
-        /* TODO (IFJ-47): Typová kontrola unárního operátoru a nastavení node->data_type */
+
+        ast_node_t *op_type = node->unop.operand->data_type;
+        ast_unop_t unop = node->unop.unop_kind;
+
+        if (unop == AST_UOP_PLUS || unop == AST_UOP_NEG)
+        {
+            if (op_type == &ast_type_int || op_type == &ast_type_double)
+            {
+                node->data_type = op_type;
+            }
+            else
+            {
+                return ERR_SEMANTIC_TYPE;
+            }
+        }
+        else if (unop == AST_UOP_NOT)
+        {
+            if (op_type == &ast_type_boolean)
+            {
+                node->data_type = &ast_type_boolean;
+            }
+            else
+            {
+                return ERR_SEMANTIC_TYPE;
+            }
+        }
+
         break;
 
     case AST_BINOP:
@@ -161,7 +199,71 @@ static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
         {
             return rc;
         }
-        /* TODO (IFJ-47): Typová kontrola binárního operátoru a nastavení node->data_type */
+
+        ast_node_t *left_op_type = node->binop.left_operand->data_type;
+        ast_node_t *right_op_type = node->binop.right_operand->data_type;
+        ast_binop_t binop = node->binop.binop_operator;
+
+        if (binop == AST_OP_SUB || binop == AST_OP_MUL || binop == AST_OP_DIV ||
+            binop == AST_OP_ADD)
+        {
+            if (left_op_type == &ast_type_string && right_op_type == &ast_type_string &&
+                binop == AST_OP_ADD)
+            {
+                node->data_type = &ast_type_string;
+            }
+            else if ((left_op_type == &ast_type_int || left_op_type == &ast_type_double) &&
+                     (right_op_type == &ast_type_int || right_op_type == &ast_type_double))
+            {
+
+                if (left_op_type == &ast_type_double || right_op_type == &ast_type_double)
+                {
+                    node->data_type = &ast_type_double;
+                }
+                else
+                {
+                    node->data_type = &ast_type_int;
+                }
+            }
+            else
+            {
+                return ERR_SEMANTIC_TYPE;
+            }
+        }
+        else if (binop == AST_OP_LT || binop == AST_OP_LE || binop == AST_OP_GT ||
+                 binop == AST_OP_GE || binop == AST_OP_EQ || binop == AST_OP_NEQ)
+        {
+            if ((left_op_type == &ast_type_int || left_op_type == &ast_type_double) &&
+                (right_op_type == &ast_type_int || right_op_type == &ast_type_double))
+            {
+                node->data_type = &ast_type_boolean;
+            }
+            else if (left_op_type == &ast_type_string && right_op_type == &ast_type_string)
+            {
+                node->data_type = &ast_type_boolean;
+            }
+            else if ((binop == AST_OP_EQ || binop == AST_OP_NEQ) &&
+                     left_op_type == &ast_type_boolean && right_op_type == &ast_type_boolean)
+            {
+                node->data_type = &ast_type_boolean;
+            }
+            else
+            {
+                return ERR_SEMANTIC_TYPE;
+            }
+        }
+        else if (binop == AST_OP_AND || binop == AST_OP_OR)
+        {
+            if (left_op_type == &ast_type_boolean && right_op_type == &ast_type_boolean)
+            {
+                node->data_type = &ast_type_boolean;
+            }
+            else
+            {
+                return ERR_SEMANTIC_TYPE;
+            }
+        }
+
         break;
 
     case AST_CALL:
@@ -175,9 +277,6 @@ static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
     default:
         return ERR_INTERNAL;
     }
-
-    // type_to_ast_node();
-    // ast_node_to_type(); tyto dvě funkce jsou ready pro IFJ-45 a IFJ-48
     return ERR_OK;
 }
 
@@ -207,6 +306,41 @@ static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
 
     /* TODO (IFJ-48): Ověřit volanou funkci v call_node->call.called_expression,
      * zkontrolovat argumenty a nastavit call_node->data_type */
+    symbol_t *sym = scope_lookup_function(ctx->scopes, call_node->call.called_expression->id.name);
+    if (sym == NULL)
+    {
+        return ERR_SEMANTIC_UNDEFINED;
+    }
+
+    if (strcmp(sym->name, "print") == 0)
+    {
+        call_node->data_type = &ast_type_unit;
+        return ERR_OK;
+    }
+
+    ast_node_t *args_list = call_node->call.args_array.data_items[0];
+    ast_node_array_t *items = &args_list->params_args_array.list_array;
+
+    if (sym->data.func.param_count != items->node_count)
+    {
+        return ERR_SEMANTIC_ARGUMENTS;
+    }
+
+    for (size_t i = 0; i < items->node_count; i++)
+    {
+        ast_node_t *arg_node = items->data_items[i];
+        ast_node_t *expected_type = type_to_ast_node(sym->data.func.params[i].type);
+
+        if (arg_node->data_type != expected_type)
+        {
+            if (!(expected_type == &ast_type_double && arg_node->data_type == &ast_type_int))
+            {
+                return ERR_SEMANTIC_ARGUMENTS;
+            }
+        }
+    }
+
+    call_node->data_type = type_to_ast_node(sym->data.func.return_type);
     return ERR_OK;
 }
 
@@ -287,7 +421,12 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
         {
             return rc;
         }
-        /* TODO (IFJ-47): Ověřit, že condition->data_type == &ast_type_boolean */
+
+        if (node->if_condition.condition->data_type != &ast_type_boolean)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
         rc = sem_visit_stmt(ctx, node->if_condition.then_branch);
         if (rc != ERR_OK)
         {
@@ -309,7 +448,11 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
         {
             return rc;
         }
-        /* TODO (IFJ-47): Ověřit, že condition->data_type == &ast_type_boolean */
+
+        if (node->while_loop.condition->data_type != &ast_type_boolean)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
         return sem_visit_stmt(ctx, node->while_loop.body);
 
     case AST_EXPR_STMT:
