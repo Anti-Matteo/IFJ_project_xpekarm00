@@ -772,7 +772,6 @@ static int register_builtin(scope_stack_t *scopes, const char *name, type_t ret_
 
     sym->data.func.return_type = ret_type;
     sym->data.func.is_defined = true;
-    sym->data.func.param_count = param_count;
 
     if (param_count > 0)
     {
@@ -781,6 +780,7 @@ static int register_builtin(scope_stack_t *scopes, const char *name, type_t ret_
         {
             return ERR_INTERNAL;
         }
+        sym->data.func.param_count = param_count;
 
         for (size_t i = 0; i < sym->data.func.param_count; i++)
         {
