@@ -99,6 +99,7 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node);
 static int sem_visit_block(sem_ctx_t *ctx, ast_node_t *block_node);
 static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node);
 static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node);
+static int sem_register_builtins(sem_ctx_t *ctx);
 
 /* --- Průchod výrazů --- */
 
@@ -463,6 +464,118 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
     }
 }
 
+static int register_builtin(scope_stack_t *scopes, const char *name, type_t ret_type,
+                            size_t param_count, const type_t *param_types)
+{
+    symbol_t *sym = NULL;
+    symtable_result_t res = scope_declare_function(scopes, name, &sym);
+    if (res != SYMTABLE_OK)
+    {
+        return ERR_INTERNAL;
+    }
+
+    sym->data.func.return_type = ret_type;
+    sym->data.func.is_defined = true;
+    sym->data.func.param_count = param_count;
+
+    if (param_count > 0)
+    {
+        sym->data.func.params = malloc(param_count * sizeof(param_t));
+        if (sym->data.func.params == NULL)
+        {
+            return ERR_INTERNAL;
+        }
+
+        for (size_t i = 0; i < sym->data.func.param_count; i++)
+        {
+            sym->data.func.params[i].type = param_types[i];
+
+            char *copy = malloc(3);
+            if (copy == NULL)
+            {
+                return ERR_INTERNAL;
+            }
+
+            copy[0] = 'p';
+            copy[1] = '0' + (char)i;
+            copy[2] = '\0';
+            sym->data.func.params[i].name = copy;
+        }
+    }
+    else
+    {
+        sym->data.func.params = NULL;
+    }
+
+    return ERR_OK;
+}
+
+/* --- Hlavní funkce pro registraci všech vestavěných funkcí --- */
+static int sem_register_builtins(sem_ctx_t *ctx)
+{
+    int rc;
+
+    if ((rc = register_builtin(ctx->scopes, "readLine", TYPE_STRING, 0, NULL)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    if ((rc = register_builtin(ctx->scopes, "readInt", TYPE_INT, 0, NULL)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    if ((rc = register_builtin(ctx->scopes, "readDouble", TYPE_DOUBLE, 0, NULL)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    /* print(...) -> parametrů má libovolně, řešíme speciální výjimkou u AST_CALL.
+       Registrujeme s param_count = 0. Návratový typ Unit. */
+    if ((rc = register_builtin(ctx->scopes, "print", TYPE_UNIT, 0, NULL)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    type_t t_toInt[] = {TYPE_DOUBLE};
+    if ((rc = register_builtin(ctx->scopes, "toInt", TYPE_INT, 1, t_toInt)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    type_t t_toStr[] = {TYPE_INT};
+    if ((rc = register_builtin(ctx->scopes, "toStr", TYPE_STRING, 1, t_toStr)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    type_t t_strLen[] = {TYPE_STRING};
+    if ((rc = register_builtin(ctx->scopes, "strLength", TYPE_INT, 1, t_strLen)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    type_t t_subStr[] = {TYPE_STRING, TYPE_INT, TYPE_INT};
+    if ((rc = register_builtin(ctx->scopes, "subStr", TYPE_STRING, 3, t_subStr)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    type_t t_ord[] = {TYPE_STRING, TYPE_INT};
+    if ((rc = register_builtin(ctx->scopes, "ord", TYPE_INT, 2, t_ord)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    type_t t_chr[] = {TYPE_INT};
+    if ((rc = register_builtin(ctx->scopes, "chr", TYPE_STRING, 1, t_chr)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    return ERR_OK;
+}
+
 /* --- Průchod definice funkce --- */
 
 static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
@@ -525,7 +638,13 @@ int semantic_run(ast_node_t *program)
     int rc = ERR_OK;
 
     /* 1. PRŮCHOD: Registrace vestavěných funkcí a hlaviček uživatelských funkcí */
-    /* TODO (IFJ-45): Zavolat registraci vestavěných funkcí */
+
+    rc = sem_register_builtins(&ctx);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
     for (size_t i = 0; i < program->program.body.node_count; i++)
     {
         ast_node_t *item = program->program.body.data_items[i];
