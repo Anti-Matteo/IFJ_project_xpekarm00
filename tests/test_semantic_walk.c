@@ -57,19 +57,19 @@ static void test_param_redefinition(void)
     printf("--- Test: Redefinice parametru uvnitr tela funkce ---\n");
 
     ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
-
-    /* def f(a: Int): Int = { val a = 5; a } */
     ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
     fn->func_def.func_name = make_id("f");
 
-    /* Vytvoření parametru 'a' */
+    /* OPRAVA: Parametr 'a' je korektně obalen do AST_ARGS_PARAMS_ARRAY */
     ast_node_t *param_a = ast_node_create(1, AST_PARAM);
     param_a->param.variable_name = make_id("a");
-    ast_node_array_add(&fn->func_def.params_array, param_a);
 
-    /* Tělo funkce: { val a = 5; a } */
+    ast_node_t *params_arr = ast_node_create(1, AST_ARGS_PARAMS_ARRAY);
+    ast_node_array_add(&params_arr->params_args_array.list_array, param_a);
+    ast_node_array_add(&fn->func_def.params_array, params_arr);
+
+    /* Tělo funkce: { val a = 5; } */
     ast_node_t *body_block = ast_node_create(1, AST_BLOCK);
-
     ast_node_t *val_def = ast_node_create(1, AST_VAL_DEF);
     val_def->shared_def.variable_name = make_id("a");
     ast_node_t *int_5 = ast_node_create(1, AST_INT_LIT);
@@ -78,14 +78,109 @@ static void test_param_redefinition(void)
 
     ast_node_array_add(&body_block->block.statements, val_def);
     fn->func_def.body = body_block;
+    ast_node_array_add(&prog->program.body, fn);
+
+    int rc = semantic_run(prog);
+    CHECK(rc == ERR_SEMANTIC_REDEFINE, "Redefinice parametru v hlavnim tele vrati chybu 4");
+    ast_node_free(prog);
+}
+
+static void test_if_condition_error(void)
+{
+    printf("--- Test: Podminka IF neni Boolean ---\n");
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id("f");
+
+    ast_node_t *if_node = ast_node_create(1, AST_IF);
+    ast_node_t *int_lit = ast_node_create(1, AST_INT_LIT);
+    int_lit->lit_int.int_num = 1;
+
+    if_node->if_condition.condition = int_lit;
+    if_node->if_condition.then_branch = ast_node_create(1, AST_BLOCK);
+
+    /* OPRAVA: Obalení if_node do AST_BLOCK, aby se vyhodnotil jako statement */
+    ast_node_t *body_block = ast_node_create(1, AST_BLOCK);
+    ast_node_array_add(&body_block->block.statements, if_node);
+    fn->func_def.body = body_block;
 
     ast_node_array_add(&prog->program.body, fn);
 
-    /* Spuštění analýzy, mělo by vyhodit chybu redefinice (ERR_SEM_REDEF == 4),
-       protože blok těla sdílí scope s parametry. */
     int rc = semantic_run(prog);
-    CHECK(rc == ERR_SEMANTIC_REDEFINE, "Redefinice parametru v hlavnim tele vrati chybu 4");
+    CHECK(rc == ERR_SEMANTIC_TYPE, "IF s celociselnou podminkou vrati chybu typu (6)");
+    ast_node_free(prog);
+}
 
+static void test_while_condition_error(void)
+{
+    printf("--- Test: Podminka WHILE neni Boolean ---\n");
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id("f");
+
+    ast_node_t *while_node = ast_node_create(1, AST_WHILE);
+    ast_node_t *str_lit = ast_node_create(1, AST_STR_LIT);
+    str_lit->lit_string.string_value = dup_str("cyklus");
+
+    while_node->while_loop.condition = str_lit;
+    while_node->while_loop.body = ast_node_create(1, AST_BLOCK);
+
+    /* OPRAVA: Obalení while_node do AST_BLOCK */
+    ast_node_t *body_block = ast_node_create(1, AST_BLOCK);
+    ast_node_array_add(&body_block->block.statements, while_node);
+    fn->func_def.body = body_block;
+
+    ast_node_array_add(&prog->program.body, fn);
+
+    int rc = semantic_run(prog);
+    CHECK(rc == ERR_SEMANTIC_TYPE, "WHILE s retezcovou podminkou vrati chybu typu (6)");
+    ast_node_free(prog);
+}
+
+static void test_unop_type_error(void)
+{
+    printf("--- Test: Unarni operator na spatny typ ---\n");
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id("f");
+
+    ast_node_t *unop = ast_node_create(1, AST_UNOP);
+    unop->unop.unop_kind = AST_UOP_NEG;
+
+    ast_node_t *str_lit = ast_node_create(1, AST_STR_LIT);
+    str_lit->lit_string.string_value = dup_str("ne-cislo");
+    unop->unop.operand = str_lit;
+
+    fn->func_def.body = unop;
+    ast_node_array_add(&prog->program.body, fn);
+
+    int rc = semantic_run(prog);
+    CHECK(rc == ERR_SEMANTIC_TYPE, "Negace retezce vrati chybu typu (6)");
+    ast_node_free(prog);
+}
+
+static void test_binop_type_error(void)
+{
+    printf("--- Test: Binarni operator (cislo + retezec) ---\n");
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id("f");
+
+    ast_node_t *binop = ast_node_create(1, AST_BINOP);
+    binop->binop.binop_operator = AST_OP_ADD;
+
+    ast_node_t *int_lit = ast_node_create(1, AST_INT_LIT);
+    int_lit->lit_int.int_num = 5;
+    ast_node_t *str_lit = ast_node_create(1, AST_STR_LIT);
+    str_lit->lit_string.string_value = dup_str("ahoj");
+
+    binop->binop.left_operand = int_lit;
+    binop->binop.right_operand = str_lit;
+    fn->func_def.body = binop;
+    ast_node_array_add(&prog->program.body, fn);
+
+    int rc = semantic_run(prog);
+    CHECK(rc == ERR_SEMANTIC_TYPE, "Scitani cisla a retezce vrati chybu typu (6)");
     ast_node_free(prog);
 }
 
@@ -96,8 +191,12 @@ int main(void)
     /* 1. Test ošetření neplatného vstupu */
     CHECK(semantic_run(NULL) == ERR_INTERNAL, "semantic_run(NULL) vrati ERR_INTERNAL");
 
-    /* 2. Spuštění testu na redefinici parametru */
+    /* 2. Spuštění okrajových testů na chyby */
     test_param_redefinition();
+    test_unop_type_error();
+    test_binop_type_error();
+    test_if_condition_error();
+    test_while_condition_error();
 
     /* 3. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
     printf("--- Test: Zakladni pruchod stromem a data_type ---\n");
