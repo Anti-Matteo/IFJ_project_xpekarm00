@@ -116,7 +116,7 @@ static int sem_build_params(ast_node_t *func_node, param_t **out_params, size_t 
         return ERR_OK;
     }
 
-    /* TODO: Čte se jen první seznam parametrů, další seznamy (FUNEXP) chybí. */
+    /* TODO: Čte se jen první seznam parametrů, další seznamy (PARAMLISTS) chybí. */
     ast_node_array_t *list =
         &func_node->func_def.params_array.data_items[0]->params_args_array.list_array;
     size_t count = list->node_count;
