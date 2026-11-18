@@ -4,7 +4,7 @@
  *
  * Projekt: Implementace překladače imperativního jazyka IFJ26
  * Varianta: TRP-izp
- * Autor: Šimon Špaček [xspaces00], Šimon Maňásek [xmanass00]
+ * Autor: Šimon Špaček [xspaces00], Šimon Maňásek [xmanass00], Matouš Pekař [xpekarm00]
  */
 
 #include "semantic.h"
@@ -657,13 +657,48 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
         return ERR_OK;
     }
     case AST_ASSIGN:
+    {
+        symbol_t *sym = NULL;
         rc = sem_visit_expr(ctx, node->assign.value);
         if (rc != ERR_OK)
         {
             return rc;
         }
-        /* TODO (IFJ-46): Zkontrolovat assign.target přes scope_lookup (existuje, je var) */
+        type_t real_type = ast_node_to_type(node->assign.value->data_type);
+        if (real_type == TYPE_UNKNOWN)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        sym = scope_lookup(ctx->scopes, node->assign.target->id.name);
+        if (sym == NULL)
+        {
+            return ERR_SEMANTIC_UNDEFINED;
+        }
+        else if (sym->kind == SYMBOL_FUNC)
+        {
+            return ERR_SEMANTIC_READONLY;
+        }
+        else if (!sym->data.var.is_mutable)
+        {
+            return ERR_SEMANTIC_READONLY;
+        }
+
+        type_t var_type = sym->data.var.type;
+        if (real_type != var_type && !(real_type == TYPE_INT && var_type == TYPE_DOUBLE))
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        rc = sem_rename_id_with_uid(node->assign.target, sym->data.var.uid);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+
+        node->assign.target->data_type = type_to_ast_node(sym->data.var.type);
         return ERR_OK;
+    }
 
     case AST_RETURN:
         if (node->ret_node.value != NULL)
