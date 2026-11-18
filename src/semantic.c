@@ -475,11 +475,51 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
     }
 
     int rc = ERR_OK;
+    symtable_result_t sym_result;
+    symbol_t *sym = NULL;
+    ast_node_array_t *list = NULL;
+    size_t count = 0;
 
-    /* TODO (IFJ-46): Registrovat parametry z func_node->func_def.params_array do otevřeného scope
-     */
+    if (func_node->func_def.params_array.node_count != 0)
+    {
+        list = &func_node->func_def.params_array.data_items[0]->params_args_array.list_array;
+        count = list->node_count;
+    }
 
-    if (func_node->func_def.body != NULL)
+    for (size_t i = 0; i < count && rc == ERR_OK; i++)
+    {
+        ast_node_t *param = list->data_items[i];
+        if (param == NULL || param->kind != AST_PARAM)
+        {
+            rc = ERR_INTERNAL;
+            break;
+        }
+
+        const char *name = param->param.variable_name->id.name;
+
+        type_t declared_type = ast_node_to_type(param->param.declared_type);
+        if (declared_type == TYPE_UNKNOWN)
+        {
+            rc = ERR_SEMANTIC_UNDEFINED;
+            break;
+        }
+
+        sym_result = scope_declare(ctx->scopes, name, &sym);
+        if (sym_result == SYMTABLE_ERR_ALREADY_EXISTS)
+        {
+            rc = ERR_SEMANTIC_REDEFINE;
+            break;
+        }
+        else if (sym_result == SYMTABLE_ERR_ALLOC)
+        {
+            rc = ERR_INTERNAL;
+            break;
+        }
+        sym->data.var.type = declared_type;
+        sym->data.var.is_mutable = false;
+    }
+
+    if (func_node->func_def.body != NULL && rc == ERR_OK)
     {
         if (func_node->func_def.body->kind == AST_BLOCK)
         {
