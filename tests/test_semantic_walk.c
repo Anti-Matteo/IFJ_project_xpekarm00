@@ -360,7 +360,8 @@ static void add_param(ast_node_t *fn, const char *name, ast_builtin_t builtin)
 static ast_node_t *mk_prog_main(ast_node_t **out_body)
 {
     ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
-    mk_func(prog, "main", true, out_body);
+    ast_node_t *main_fn = mk_func(prog, "main", true, out_body);
+    main_fn->func_def.return_type = mk_type(AST_BUILTIN_UNIT, NULL);
     return prog;
 }
 
@@ -634,6 +635,7 @@ int main(void)
 
     ast_node_t *fn_main = ast_node_create(4, AST_FUNC_DEF);
     fn_main->func_def.is_main = true;
+    fn_main->func_def.return_type = mk_type(AST_BUILTIN_UNIT, NULL);
     fn_main->func_def.func_name = make_id("run");
 
     ast_node_t *main_block = ast_node_create(5, AST_BLOCK);
