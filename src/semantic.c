@@ -296,6 +296,40 @@ static int sem_check_main(const ast_node_t *program)
     return ERR_OK;
 }
 
+static type_t sem_body_result_type(sem_ctx_t *ctx, ast_node_t *body)
+{
+    if (body->kind != AST_BLOCK)
+    {
+        return ast_node_to_type(body->data_type);
+    }
+
+    if (body->block.statements.node_count == 0)
+    {
+        return TYPE_UNIT;
+    }
+    ast_node_t *last_statement =
+        body->block.statements.data_items[body->block.statements.node_count - 1];
+
+    switch (last_statement->kind)
+    {
+    case AST_EXPR_STMT:
+        return ast_node_to_type(last_statement->expr_stmt.expression->data_type);
+    case AST_VAL_DEF:
+    case AST_VAR_DEF:
+    case AST_ASSIGN:
+    case AST_WHILE:
+        return TYPE_UNIT;
+    case AST_RETURN:
+        return ctx->current_func->data.func.return_type;
+    case AST_IF:
+        return TYPE_UNKNOWN;
+    case AST_BLOCK:
+        return sem_body_result_type(ctx, last_statement);
+    default:
+        return ast_node_to_type(last_statement->data_type);
+    }
+}
+
 /* --- Dopředné deklarace průchodových funkcí --- */
 
 static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node);
@@ -970,11 +1004,38 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
     }
 
     /* TODO (IFJ-49): Kontrola návratové hodnoty těla funkce a případné odvození typu */
-    if (ctx->current_func->data.func.return_type == TYPE_UNKNOWN)
-    {
-        return ERR_SEMANTIC_TYPE;
-    }
 
+    if (rc == ERR_OK)
+    {
+        type_t last_statement_type = sem_body_result_type(ctx, func_node->func_def.body);
+        type_t func_type = ast_node_to_type(func_node->func_def.return_type);
+        switch (func_type)
+        {
+        case TYPE_UNIT:
+            break;
+        case TYPE_UNKNOWN:
+            if (last_statement_type == TYPE_UNKNOWN || last_statement_type == TYPE_BOOL)
+            {
+                rc = ERR_SEMANTIC_TYPE;
+            }
+            else if (last_statement_type != TYPE_UNIT && func_node->func_def.is_main)
+            {
+                rc = ERR_SEMANTIC_TYPE;
+            }
+            else
+            {
+                ctx->current_func->data.func.return_type = last_statement_type;
+            }
+            break;
+        default:
+            if (last_statement_type != func_type &&
+                !(last_statement_type == TYPE_INT && func_type == TYPE_DOUBLE))
+            {
+                rc = ERR_SEMANTIC_TYPE;
+            }
+            break;
+        }
+    }
     ctx->current_func = NULL;
     scope_pop(ctx->scopes);
     return rc;
