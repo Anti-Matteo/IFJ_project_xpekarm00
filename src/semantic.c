@@ -296,6 +296,34 @@ static int sem_check_main(const ast_node_t *program)
     return ERR_OK;
 }
 
+static bool sem_ends_with_return(const ast_node_t *node)
+{
+    if (node == NULL)
+    {
+        return false;
+    }
+
+    if (node->kind == AST_BLOCK)
+    {
+        size_t count = node->block.statements.node_count;
+        if (count == 0)
+        {
+            return false;
+        }
+        node = node->block.statements.data_items[count - 1];
+    }
+    switch (node->kind)
+    {
+    case AST_RETURN:
+        return true;
+    case AST_IF:
+        return sem_ends_with_return(node->if_condition.else_branch) &&
+               sem_ends_with_return(node->if_condition.then_branch);
+    default:
+        return false;
+    }
+}
+
 static type_t sem_body_result_type(sem_ctx_t *ctx, ast_node_t *body)
 {
     if (body->kind != AST_BLOCK)
@@ -322,7 +350,30 @@ static type_t sem_body_result_type(sem_ctx_t *ctx, ast_node_t *body)
     case AST_RETURN:
         return ctx->current_func->data.func.return_type;
     case AST_IF:
-        return TYPE_UNKNOWN;
+    {
+        type_t then_type = sem_body_result_type(ctx, last_statement->if_condition.then_branch);
+        type_t else_type;
+        if (last_statement->if_condition.else_branch == NULL)
+        {
+            else_type = TYPE_UNIT;
+        }
+        else
+        {
+            else_type = sem_body_result_type(ctx, last_statement->if_condition.else_branch);
+        }
+        if (sem_ends_with_return(last_statement))
+        {
+            return ctx->current_func->data.func.return_type;
+        }
+        else if (then_type == TYPE_UNIT && else_type == TYPE_UNIT)
+        {
+            return TYPE_UNIT;
+        }
+        else
+        {
+            return TYPE_UNKNOWN;
+        }
+    }
     case AST_BLOCK:
         return sem_body_result_type(ctx, last_statement);
     default:
@@ -1002,8 +1053,6 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
             rc = sem_visit_expr(ctx, func_node->func_def.body);
         }
     }
-
-    /* TODO (IFJ-49): Kontrola návratové hodnoty těla funkce a případné odvození typu */
 
     if (rc == ERR_OK)
     {
