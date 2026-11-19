@@ -701,6 +701,7 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
     }
 
     case AST_RETURN:
+    {
         if (node->ret_node.value != NULL)
         {
             rc = sem_visit_expr(ctx, node->ret_node.value);
@@ -709,8 +710,30 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
                 return rc;
             }
         }
-        /* TODO (IFJ-49): Kontrola návratového typu vůči ctx->current_func */
+
+        type_t ret_type = ctx->current_func->data.func.return_type;
+        if (ret_type == TYPE_UNKNOWN)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        if (node->ret_node.value == NULL && ret_type != TYPE_UNIT)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        if (ret_type == TYPE_UNIT)
+        {
+            return ERR_OK;
+        }
+
+        type_t value_type = ast_node_to_type(node->ret_node.value->data_type);
+        if (value_type != ret_type && !(ret_type == TYPE_DOUBLE && value_type == TYPE_INT))
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
         return ERR_OK;
+    }
 
     case AST_IF:
         rc = sem_visit_expr(ctx, node->if_condition.condition);
@@ -878,6 +901,12 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
 {
     assert(func_node != NULL && func_node->kind == AST_FUNC_DEF);
 
+    ctx->current_func = scope_lookup_function(ctx->scopes, func_node->func_def.func_name->id.name);
+    if (ctx->current_func == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
     if (!scope_push(ctx->scopes))
     {
         return ERR_INTERNAL;
@@ -941,7 +970,12 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
     }
 
     /* TODO (IFJ-49): Kontrola návratové hodnoty těla funkce a případné odvození typu */
+    if (ctx->current_func->data.func.return_type == TYPE_UNKNOWN)
+    {
+        return ERR_SEMANTIC_TYPE;
+    }
 
+    ctx->current_func = NULL;
     scope_pop(ctx->scopes);
     return rc;
 }
