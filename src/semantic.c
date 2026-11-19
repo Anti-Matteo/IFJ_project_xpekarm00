@@ -388,6 +388,8 @@ static int sem_visit_block(sem_ctx_t *ctx, ast_node_t *block_node);
 static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node);
 static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node);
 static int sem_register_builtins(sem_ctx_t *ctx);
+static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node);
+static int sem_analyze_func(sem_ctx_t *ctx, size_t index);
 
 /* --- Průchod výrazů --- */
 
@@ -980,7 +982,178 @@ static int sem_register_builtins(sem_ctx_t *ctx)
     return ERR_OK;
 }
 
+static int sem_resolve_calls(sem_ctx_t *ctx, ast_node_t *node)
+{
+    if (node == NULL)
+    {
+        return ERR_OK;
+    }
+    int rc = ERR_OK;
+    switch (node->kind)
+    {
+    case AST_BLOCK:
+        for (size_t current_node = 0; current_node < node->block.statements.node_count;
+             current_node++)
+        {
+            rc = sem_resolve_calls(ctx, node->block.statements.data_items[current_node]);
+            if (rc != ERR_OK)
+            {
+                return rc;
+            }
+        }
+        break;
+    case AST_VAL_DEF:
+    case AST_VAR_DEF:
+        rc = sem_resolve_calls(ctx, node->shared_def.value);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    case AST_ASSIGN:
+        rc = sem_resolve_calls(ctx, node->assign.value);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    case AST_RETURN:
+        rc = sem_resolve_calls(ctx, node->ret_node.value);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    case AST_IF:
+        rc = sem_resolve_calls(ctx, node->if_condition.condition);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        rc = sem_resolve_calls(ctx, node->if_condition.then_branch);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        rc = sem_resolve_calls(ctx, node->if_condition.else_branch);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    case AST_WHILE:
+        rc = sem_resolve_calls(ctx, node->while_loop.condition);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        rc = sem_resolve_calls(ctx, node->while_loop.body);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    case AST_EXPR_STMT:
+        rc = sem_resolve_calls(ctx, node->expr_stmt.expression);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    case AST_BINOP:
+        rc = sem_resolve_calls(ctx, node->binop.left_operand);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        rc = sem_resolve_calls(ctx, node->binop.right_operand);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    case AST_UNOP:
+        rc = sem_resolve_calls(ctx, node->unop.operand);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    case AST_CALL:
+    {
+        const char *name = node->call.called_expression->id.name;
+        size_t count = ctx->program->program.body.node_count;
+        size_t j;
+        for (j = 0; j < count; j++)
+        {
+            ast_node_t *item = ctx->program->program.body.data_items[j];
+            if (item->kind == AST_FUNC_DEF)
+            {
+                if (strcmp(item->func_def.func_name->id.name, name) == 0)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (j == count)
+        {
+            break;
+        }
+        ast_node_t *called_func = ctx->program->program.body.data_items[j];
+        if (called_func->func_def.return_type != NULL)
+        {
+            break;
+        }
+
+        if (ctx->func_states[j] == FUNC_IN_PROGRESS)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+        rc = sem_analyze_func(ctx, j);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    return rc;
+}
+
 /* --- Průchod definice funkce --- */
+static int sem_analyze_func(sem_ctx_t *ctx, size_t index)
+{
+    int rc;
+    ast_node_t *func = ctx->program->program.body.data_items[index];
+    if (func->kind != AST_FUNC_DEF)
+    {
+        return ERR_OK;
+    }
+
+    if (ctx->func_states[index] == FUNC_DONE)
+    {
+        return ERR_OK;
+    }
+
+    ctx->func_states[index] = FUNC_IN_PROGRESS;
+    rc = sem_resolve_calls(ctx, func->func_def.body);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    rc = sem_visit_func_def(ctx, func);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+
+    ctx->func_states[index] = FUNC_DONE;
+
+    return rc;
+}
 
 static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
 {
@@ -1112,6 +1285,14 @@ int semantic_run(ast_node_t *program)
 
     int rc = ERR_OK;
 
+    ctx.func_states = calloc(program->program.body.node_count, sizeof(func_state_t));
+    if (ctx.func_states == NULL && program->program.body.node_count)
+    {
+        rc = ERR_INTERNAL;
+        goto cleanup;
+    }
+    ctx.program = program;
+
     /* 1. PRŮCHOD: Registrace vestavěných funkcí a hlaviček uživatelských funkcí */
 
     rc = sem_register_builtins(&ctx);
@@ -1147,18 +1328,15 @@ int semantic_run(ast_node_t *program)
     /* 2. PRŮCHOD: Analýza těl funkcí */
     for (size_t i = 0; i < program->program.body.node_count; i++)
     {
-        ast_node_t *item = program->program.body.data_items[i];
-        if (item->kind == AST_FUNC_DEF)
+        rc = sem_analyze_func(&ctx, i);
+        if (rc != ERR_OK)
         {
-            rc = sem_visit_func_def(&ctx, item);
-            if (rc != ERR_OK)
-            {
-                goto cleanup;
-            }
+            goto cleanup;
         }
     }
 
 cleanup:
+    free(ctx.func_states);
     scope_free(ctx.scopes);
     return rc;
 }
