@@ -52,6 +52,15 @@ static ast_node_t *make_id(const char *name)
     return n;
 }
 
+static void add_main(ast_node_t *prog)
+{
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id("main");
+    fn->func_def.is_main = true;
+    fn->func_def.body = ast_node_create(1, AST_UNIT_LIT);
+    ast_node_array_add(&prog->program.body, fn);
+}
+
 /* --- Tady začínají tvé dřívější testy --- */
 
 static void test_param_shadowing(void)
@@ -63,6 +72,10 @@ static void test_param_shadowing(void)
 
     ast_node_t *param_a = ast_node_create(1, AST_PARAM);
     param_a->param.variable_name = make_id("a");
+
+    ast_node_t *type_named = ast_node_create(1, AST_TYPE_NAMED);
+    type_named->type_named.builtin = AST_BUILTIN_INT;
+    param_a->param.declared_type = type_named;
 
     ast_node_t *params_arr = ast_node_create(1, AST_ARGS_PARAMS_ARRAY);
     ast_node_array_add(&params_arr->params_args_array.list_array, param_a);
@@ -79,6 +92,7 @@ static void test_param_shadowing(void)
     fn->func_def.body = body_block;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_OK, "Shadowing parametru v tele funkce je povolen (vraci OK)");
     ast_node_free(prog);
@@ -101,6 +115,7 @@ static void test_unop_type_error(void)
     fn->func_def.body = unop;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_TYPE, "Negace retezce vrati chybu typu (6)");
     ast_node_free(prog);
@@ -126,6 +141,7 @@ static void test_binop_type_error(void)
     fn->func_def.body = binop;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_TYPE, "Scitani cisla a retezce vrati chybu typu (6)");
     ast_node_free(prog);
@@ -150,6 +166,7 @@ static void test_if_condition_error(void)
     fn->func_def.body = body_block;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_TYPE, "IF s celociselnou podminkou vrati chybu typu (6)");
     ast_node_free(prog);
@@ -174,6 +191,7 @@ static void test_while_condition_error(void)
     fn->func_def.body = body_block;
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_TYPE, "WHILE s retezcovou podminkou vrati chybu typu (6)");
     ast_node_free(prog);
@@ -198,6 +216,7 @@ static void test_id_undefined_error(void)
 
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_UNDEFINED, "Pouziti nedefinovane promenne vrati chybu 3");
     ast_node_free(prog);
@@ -227,9 +246,349 @@ static void test_call_undefined_error(void)
 
     ast_node_array_add(&prog->program.body, fn);
 
+    add_main(prog);
     int rc = semantic_run(prog);
     CHECK(rc == ERR_SEMANTIC_UNDEFINED, "Volani nedefinovane funkce vrati chybu 3");
     ast_node_free(prog);
+}
+
+/* ===================== Testy IFJ-46: proměnné a rozsahy ===================== */
+
+#define COUNT(arr) (sizeof(arr) / sizeof((arr)[0]))
+
+/* --- Pomocné konstruktory --- */
+
+static ast_node_t *mk_int(int64_t value)
+{
+    ast_node_t *n = ast_node_create(1, AST_INT_LIT);
+    n->lit_int.int_num = value;
+    return n;
+}
+
+static ast_node_t *mk_double(double value)
+{
+    ast_node_t *n = ast_node_create(1, AST_DOUBLE_LIT);
+    n->lit_double.double_num = value;
+    return n;
+}
+
+static ast_node_t *mk_str(const char *value)
+{
+    ast_node_t *n = ast_node_create(1, AST_STR_LIT);
+    n->lit_string.string_value = dup_str(value);
+    return n;
+}
+
+/* Typový uzel; u AST_BUILTIN_NONE se použije name (uživatelský typ). */
+static ast_node_t *mk_type(ast_builtin_t builtin, const char *name)
+{
+    ast_node_t *n = ast_node_create(1, AST_TYPE_NAMED);
+    n->type_named.builtin = builtin;
+    n->type_named.name = name != NULL ? dup_str(name) : NULL;
+    return n;
+}
+
+static ast_node_t *mk_binop(ast_binop_t op, ast_node_t *left, ast_node_t *right)
+{
+    ast_node_t *n = ast_node_create(1, AST_BINOP);
+    n->binop.binop_operator = op;
+    n->binop.left_operand = left;
+    n->binop.right_operand = right;
+    return n;
+}
+
+/* Definice val/var; type může být NULL (typ se odvodí z hodnoty). */
+static ast_node_t *mk_def(ast_kind_t kind, const char *name, ast_node_t *type, ast_node_t *value)
+{
+    ast_node_t *n = ast_node_create(1, kind);
+    n->shared_def.variable_name = make_id(name);
+    n->shared_def.declared_type = type;
+    n->shared_def.value = value;
+    return n;
+}
+
+static ast_node_t *mk_assign(const char *name, ast_node_t *value)
+{
+    ast_node_t *n = ast_node_create(1, AST_ASSIGN);
+    n->assign.target = make_id(name);
+    n->assign.value = value;
+    return n;
+}
+
+static ast_node_t *mk_expr_stmt(ast_node_t *expr)
+{
+    ast_node_t *n = ast_node_create(1, AST_EXPR_STMT);
+    n->expr_stmt.expression = expr;
+    return n;
+}
+
+static ast_node_t *mk_block(void)
+{
+    return ast_node_create(1, AST_BLOCK);
+}
+
+static void add_stmt(ast_node_t *block, ast_node_t *stmt)
+{
+    ast_node_array_add(&block->block.statements, stmt);
+}
+
+/* Přidá do programu funkci s jedním (zatím prázdným) seznamem parametrů
+ * a blokovým tělem. Tělo vrací přes out_body. */
+static ast_node_t *mk_func(ast_node_t *prog, const char *name, bool is_main, ast_node_t **out_body)
+{
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id(name);
+    fn->func_def.is_main = is_main;
+    ast_node_array_add(&fn->func_def.params_array, ast_node_create(1, AST_ARGS_PARAMS_ARRAY));
+    ast_node_t *body = mk_block();
+    fn->func_def.body = body;
+    ast_node_array_add(&prog->program.body, fn);
+    *out_body = body;
+    return fn;
+}
+
+static void add_param(ast_node_t *fn, const char *name, ast_builtin_t builtin)
+{
+    ast_node_t *p = ast_node_create(1, AST_PARAM);
+    p->param.variable_name = make_id(name);
+    p->param.declared_type = mk_type(builtin, NULL);
+    ast_node_t *list = fn->func_def.params_array.data_items[0];
+    ast_node_array_add(&list->params_args_array.list_array, p);
+}
+
+/* Program s jedinou funkcí @main; tělo main vrací přes out_body. */
+static ast_node_t *mk_prog_main(ast_node_t **out_body)
+{
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    mk_func(prog, "main", true, out_body);
+    return prog;
+}
+
+/* Sestaví program s @main, jejíž tělo tvoří zadané příkazy, spustí analýzu,
+ * uvolní strom a vrátí návratový kód. */
+static int run_in_main(ast_node_t **stmts, size_t count)
+{
+    ast_node_t *body;
+    ast_node_t *prog = mk_prog_main(&body);
+    for (size_t i = 0; i < count; i++)
+    {
+        add_stmt(body, stmts[i]);
+    }
+    int rc = semantic_run(prog);
+    ast_node_free(prog);
+    return rc;
+}
+
+/* Ověří, že identifikátor byl přejmenován na tvar "orig$<uid>". */
+static bool is_renamed(const ast_node_t *id, const char *orig)
+{
+    size_t len = strlen(orig);
+    return strncmp(id->id.name, orig, len) == 0 && id->id.name[len] == '$' &&
+           id->id.name[len + 1] != '\0';
+}
+
+/* --- Definice val/var --- */
+
+static void test_val_inferred_type(void)
+{
+    printf("--- Test: val a = 5; a (odvozeni typu a prejmenovani) ---\n");
+    ast_node_t *body;
+    ast_node_t *prog = mk_prog_main(&body);
+    ast_node_t *def = mk_def(AST_VAL_DEF, "a", NULL, mk_int(5));
+    ast_node_t *use = make_id("a");
+    add_stmt(body, def);
+    add_stmt(body, mk_expr_stmt(use));
+
+    CHECK(semantic_run(prog) == ERR_OK, "val a = 5; a -> OK");
+    CHECK(def->shared_def.variable_name->data_type == &ast_type_int, "definice a ma typ Int");
+    CHECK(use->data_type == &ast_type_int, "pouziti a ma typ Int");
+    CHECK(is_renamed(def->shared_def.variable_name, "a"), "definice a prejmenovana na a$uid");
+    CHECK(strcmp(def->shared_def.variable_name->id.name, use->id.name) == 0,
+          "definice i pouziti a maji stejne nove jmeno");
+    ast_node_free(prog);
+}
+
+static void test_val_declared_double_from_int(void)
+{
+    printf("--- Test: val a: Double = 5 (implicitni Int -> Double) ---\n");
+    ast_node_t *body;
+    ast_node_t *prog = mk_prog_main(&body);
+    ast_node_t *value = mk_int(5);
+    ast_node_t *def = mk_def(AST_VAL_DEF, "a", mk_type(AST_BUILTIN_DOUBLE, NULL), value);
+    add_stmt(body, def);
+
+    CHECK(semantic_run(prog) == ERR_OK, "val a: Double = 5 -> OK");
+    CHECK(def->shared_def.variable_name->data_type == &ast_type_double, "promenna a ma typ Double");
+    CHECK(value->data_type == &ast_type_int, "hodnota zustava Int (generator vlozi INT2FLOAT)");
+    ast_node_free(prog);
+}
+
+static void test_def_errors(void)
+{
+    printf("--- Test: chyby a hranicni pripady v definicich val/var ---\n");
+
+    ast_node_t *s1[] = {mk_def(AST_VAL_DEF, "a", mk_type(AST_BUILTIN_INT, NULL), mk_double(2.5))};
+    CHECK(run_in_main(s1, COUNT(s1)) == ERR_SEMANTIC_TYPE, "val a: Int = 2.5 -> chyba 6");
+
+    ast_node_t *s2[] = {mk_def(AST_VAL_DEF, "b", NULL, mk_binop(AST_OP_LT, mk_int(1), mk_int(2)))};
+    CHECK(run_in_main(s2, COUNT(s2)) == ERR_SEMANTIC_TYPE,
+          "val b = 1 < 2 -> chyba 6 (Boolean nelze ulozit)");
+
+    ast_node_t *s3[] = {mk_def(AST_VAL_DEF, "a", mk_type(AST_BUILTIN_NONE, "Foo"), mk_int(5))};
+    CHECK(run_in_main(s3, COUNT(s3)) == ERR_SEMANTIC_UNDEFINED,
+          "val a: Foo = 5 -> chyba 3 (neznamy typ)");
+
+    ast_node_t *s4[] = {mk_def(AST_VAL_DEF, "a", NULL, mk_int(1)),
+                        mk_def(AST_VAR_DEF, "a", NULL, mk_int(2))};
+    CHECK(run_in_main(s4, COUNT(s4)) == ERR_SEMANTIC_REDEFINE,
+          "dvakrat a ve stejnem bloku -> chyba 4");
+
+    ast_node_t *s5[] = {mk_expr_stmt(make_id("a")), mk_def(AST_VAL_DEF, "a", NULL, mk_int(1))};
+    CHECK(run_in_main(s5, COUNT(s5)) == ERR_SEMANTIC_UNDEFINED,
+          "pouziti a pred definici -> chyba 3");
+
+    ast_node_t *inner = mk_block();
+    add_stmt(inner, mk_def(AST_VAL_DEF, "a", NULL, mk_int(1)));
+    ast_node_t *s6[] = {inner, mk_expr_stmt(make_id("a"))};
+    CHECK(run_in_main(s6, COUNT(s6)) == ERR_SEMANTIC_UNDEFINED,
+          "pouziti a mimo jeji blok -> chyba 3");
+
+    ast_node_t *s7[] = {mk_def(AST_VAL_DEF, "u", NULL, ast_node_create(1, AST_UNIT_LIT))};
+    CHECK(run_in_main(s7, COUNT(s7)) == ERR_OK, "val u = () -> OK (Unit smi byt typ promenne)");
+}
+
+/* --- Zastínění a sourozenecké bloky --- */
+
+static void test_shadowing_and_siblings(void)
+{
+    printf("--- Test: zastineni a sourozenecke bloky ---\n");
+
+    /* val x = 1; { val x = "s"; x } */
+    ast_node_t *body;
+    ast_node_t *prog = mk_prog_main(&body);
+    ast_node_t *outer = mk_def(AST_VAL_DEF, "x", NULL, mk_int(1));
+    ast_node_t *inner_block = mk_block();
+    ast_node_t *inner = mk_def(AST_VAL_DEF, "x", NULL, mk_str("s"));
+    ast_node_t *use = make_id("x");
+    add_stmt(inner_block, inner);
+    add_stmt(inner_block, mk_expr_stmt(use));
+    add_stmt(body, outer);
+    add_stmt(body, inner_block);
+
+    CHECK(semantic_run(prog) == ERR_OK, "zastineni ve vnorenem bloku -> OK");
+    CHECK(use->data_type == &ast_type_string, "vnitrni x ma typ String");
+    CHECK(strcmp(use->id.name, inner->shared_def.variable_name->id.name) == 0,
+          "pouziti x odkazuje na vnitrni definici");
+    CHECK(strcmp(outer->shared_def.variable_name->id.name,
+                 inner->shared_def.variable_name->id.name) != 0,
+          "vnejsi a vnitrni x maji ruzna jmena");
+    ast_node_free(prog);
+
+    /* if 1 < 2 then { val x = 1 } else { val x = 2 } */
+    prog = mk_prog_main(&body);
+    ast_node_t *then_block = mk_block();
+    ast_node_t *else_block = mk_block();
+    ast_node_t *x_then = mk_def(AST_VAL_DEF, "x", NULL, mk_int(1));
+    ast_node_t *x_else = mk_def(AST_VAL_DEF, "x", NULL, mk_int(2));
+    add_stmt(then_block, x_then);
+    add_stmt(else_block, x_else);
+    ast_node_t *if_node = ast_node_create(1, AST_IF);
+    if_node->if_condition.condition = mk_binop(AST_OP_LT, mk_int(1), mk_int(2));
+    if_node->if_condition.then_branch = then_block;
+    if_node->if_condition.else_branch = else_block;
+    add_stmt(body, if_node);
+
+    CHECK(semantic_run(prog) == ERR_OK, "x v then i else vetvi -> OK");
+    CHECK(strcmp(x_then->shared_def.variable_name->id.name,
+                 x_else->shared_def.variable_name->id.name) != 0,
+          "x v then a else maji ruzna jmena (jeden ramec LF)");
+    ast_node_free(prog);
+}
+
+/* --- Parametry funkce --- */
+
+static void test_params(void)
+{
+    printf("--- Test: parametry funkce (pouziti, zapis, duplicita) ---\n");
+
+    /* def f(a: Int) = { a + 1 } */
+    ast_node_t *body;
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    ast_node_t *fn = mk_func(prog, "f", false, &body);
+    add_param(fn, "a", AST_BUILTIN_INT);
+    ast_node_t *use = make_id("a");
+    add_stmt(body, mk_expr_stmt(mk_binop(AST_OP_ADD, use, mk_int(1))));
+    add_main(prog);
+    CHECK(semantic_run(prog) == ERR_OK, "pouziti parametru a v tele -> OK");
+    CHECK(use->data_type == &ast_type_int, "parametr a ma typ Int");
+    ast_node_free(prog);
+
+    /* def f(a: Int) = { a = 2 } */
+    prog = ast_node_create(1, AST_PROGRAM);
+    fn = mk_func(prog, "f", false, &body);
+    add_param(fn, "a", AST_BUILTIN_INT);
+    add_stmt(body, mk_assign("a", mk_int(2)));
+    add_main(prog);
+    CHECK(semantic_run(prog) == ERR_SEMANTIC_READONLY, "zapis do parametru -> chyba 7");
+    ast_node_free(prog);
+
+    /* def f(a: Int, a: Int) = { () } */
+    prog = ast_node_create(1, AST_PROGRAM);
+    fn = mk_func(prog, "f", false, &body);
+    add_param(fn, "a", AST_BUILTIN_INT);
+    add_param(fn, "a", AST_BUILTIN_INT);
+    add_stmt(body, mk_expr_stmt(ast_node_create(1, AST_UNIT_LIT)));
+    add_main(prog);
+    CHECK(semantic_run(prog) == ERR_SEMANTIC_REDEFINE, "dva parametry se jmenem a -> chyba 4");
+    ast_node_free(prog);
+}
+
+/* --- Přiřazení --- */
+
+static void test_assign(void)
+{
+    printf("--- Test: prirazeni ---\n");
+
+    /* var x = 1; x = 2 */
+    ast_node_t *body;
+    ast_node_t *prog = mk_prog_main(&body);
+    ast_node_t *def = mk_def(AST_VAR_DEF, "x", NULL, mk_int(1));
+    ast_node_t *assign = mk_assign("x", mk_int(2));
+    add_stmt(body, def);
+    add_stmt(body, assign);
+    CHECK(semantic_run(prog) == ERR_OK, "var x = 1; x = 2 -> OK");
+    CHECK(assign->assign.target->data_type == &ast_type_int, "cil prirazeni ma typ Int");
+    CHECK(strcmp(assign->assign.target->id.name, def->shared_def.variable_name->id.name) == 0,
+          "cil prirazeni ma stejne nove jmeno jako definice");
+    ast_node_free(prog);
+
+    /* var x = 1.5; x = 2 */
+    prog = mk_prog_main(&body);
+    ast_node_t *value = mk_int(2);
+    assign = mk_assign("x", value);
+    add_stmt(body, mk_def(AST_VAR_DEF, "x", NULL, mk_double(1.5)));
+    add_stmt(body, assign);
+    CHECK(semantic_run(prog) == ERR_OK, "var x = 1.5; x = 2 -> OK (Int -> Double)");
+    CHECK(assign->assign.target->data_type == &ast_type_double, "cil prirazeni ma typ Double");
+    CHECK(value->data_type == &ast_type_int, "prirazovana hodnota zustava Int");
+    ast_node_free(prog);
+
+    ast_node_t *s1[] = {mk_def(AST_VAR_DEF, "x", NULL, mk_int(1)), mk_assign("x", mk_double(2.5))};
+    CHECK(run_in_main(s1, COUNT(s1)) == ERR_SEMANTIC_TYPE, "var x = 1; x = 2.5 -> chyba 6");
+
+    ast_node_t *s2[] = {mk_def(AST_VAR_DEF, "x", NULL, mk_int(1)), mk_assign("x", mk_str("a"))};
+    CHECK(run_in_main(s2, COUNT(s2)) == ERR_SEMANTIC_TYPE, "var x = 1; x = \"a\" -> chyba 6");
+
+    ast_node_t *s3[] = {mk_def(AST_VAL_DEF, "x", NULL, mk_int(1)), mk_assign("x", mk_int(2))};
+    CHECK(run_in_main(s3, COUNT(s3)) == ERR_SEMANTIC_READONLY, "val x = 1; x = 2 -> chyba 7");
+
+    ast_node_t *s4[] = {mk_assign("main", mk_int(5))};
+    CHECK(run_in_main(s4, COUNT(s4)) == ERR_SEMANTIC_READONLY,
+          "prirazeni do funkce main -> chyba 7");
+
+    ast_node_t *s5[] = {mk_assign("y", mk_int(5))};
+    CHECK(run_in_main(s5, COUNT(s5)) == ERR_SEMANTIC_UNDEFINED,
+          "prirazeni do nedefinovane y -> chyba 3");
 }
 
 /* --- Hlavní spouštěcí funkce --- */
@@ -249,6 +608,12 @@ int main(void)
     test_while_condition_error();
     test_id_undefined_error();
     test_call_undefined_error();
+    test_val_inferred_type();
+    test_val_declared_double_from_int();
+    test_def_errors();
+    test_shadowing_and_siblings();
+    test_params();
+    test_assign();
 
     /* 3. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
     printf("--- Test: Zakladni pruchod stromem a data_type ---\n");

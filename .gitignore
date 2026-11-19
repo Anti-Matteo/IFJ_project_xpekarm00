@@ -18,3 +18,7 @@ src/*.o
 # --- systemove subory
 .DS_Store
 Thumbs.db
+
+# --- Scala soubory
+.bsp
+.scala-build

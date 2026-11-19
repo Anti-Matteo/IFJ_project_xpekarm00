@@ -4,7 +4,7 @@
  *
  * Projekt: Implementace překladače imperativního jazyka IFJ26
  * Varianta: TRP-izp
- * Autor: Šimon Špaček [xspaces00], Šimon Maňásek [xmanass00]
+ * Autor: Šimon Špaček [xspaces00], Šimon Maňásek [xmanass00], Matouš Pekař [xpekarm00]
  */
 
 #include "semantic.h"
@@ -296,6 +296,40 @@ static int sem_check_main(const ast_node_t *program)
     return ERR_OK;
 }
 
+static type_t sem_body_result_type(sem_ctx_t *ctx, ast_node_t *body)
+{
+    if (body->kind != AST_BLOCK)
+    {
+        return ast_node_to_type(body->data_type);
+    }
+
+    if (body->block.statements.node_count == 0)
+    {
+        return TYPE_UNIT;
+    }
+    ast_node_t *last_statement =
+        body->block.statements.data_items[body->block.statements.node_count - 1];
+
+    switch (last_statement->kind)
+    {
+    case AST_EXPR_STMT:
+        return ast_node_to_type(last_statement->expr_stmt.expression->data_type);
+    case AST_VAL_DEF:
+    case AST_VAR_DEF:
+    case AST_ASSIGN:
+    case AST_WHILE:
+        return TYPE_UNIT;
+    case AST_RETURN:
+        return ctx->current_func->data.func.return_type;
+    case AST_IF:
+        return TYPE_UNKNOWN;
+    case AST_BLOCK:
+        return sem_body_result_type(ctx, last_statement);
+    default:
+        return ast_node_to_type(last_statement->data_type);
+    }
+}
+
 /* --- Dopředné deklarace průchodových funkcí --- */
 
 static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node);
@@ -508,18 +542,15 @@ static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
         }
     }
 
-    /* TODO (IFJ-48): Ověřit volanou funkci v call_node->call.called_expression,
-     * zkontrolovat argumenty a nastavit call_node->data_type */
     symbol_t *sym = scope_lookup_function(ctx->scopes, call_node->call.called_expression->id.name);
     if (sym == NULL)
     {
         return ERR_SEMANTIC_UNDEFINED;
     }
 
-    if (strcmp(sym->name, "print") == 0)
+    if (call_node->call.args_array.node_count != 1)
     {
-        call_node->data_type = &ast_type_unit;
-        return ERR_OK;
+        return ERR_SEMANTIC_ARGUMENTS;
     }
 
     ast_node_t *args_list = call_node->call.args_array.data_items[0];
@@ -528,6 +559,17 @@ static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
     if (sym->data.func.param_count != items->node_count)
     {
         return ERR_SEMANTIC_ARGUMENTS;
+    }
+
+    if (strcmp(sym->name, "print") == 0 || strcmp(sym->name, "toStr") == 0)
+    {
+        ast_node_t *arg_type = items->data_items[0]->data_type;
+        if (arg_type == NULL || arg_type == &ast_type_boolean)
+        {
+            return ERR_SEMANTIC_ARGUMENTS;
+        }
+        call_node->data_type = type_to_ast_node(sym->data.func.return_type);
+        return ERR_OK;
     }
 
     for (size_t i = 0; i < items->node_count; i++)
@@ -590,24 +632,118 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
 
     case AST_VAL_DEF:
     case AST_VAR_DEF:
+    {
+        symtable_result_t sym_result;
+        symbol_t *sym = NULL;
+        type_t final_type;
+        const char *name = node->shared_def.variable_name->id.name;
         rc = sem_visit_expr(ctx, node->shared_def.value);
         if (rc != ERR_OK)
         {
             return rc;
         }
-        /* TODO (IFJ-46): Vložit do scope_declare, využít uid ze scope pro případný shadowing */
-        return ERR_OK;
 
+        type_t real_type = ast_node_to_type(node->shared_def.value->data_type);
+        if (real_type == TYPE_UNKNOWN)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        if (node->shared_def.declared_type != NULL)
+        {
+            type_t declared_type = ast_node_to_type(node->shared_def.declared_type);
+            if (declared_type == TYPE_UNKNOWN)
+            {
+                return ERR_SEMANTIC_UNDEFINED;
+            }
+            if (real_type == declared_type ||
+                (real_type == TYPE_INT && declared_type == TYPE_DOUBLE))
+            {
+                final_type = declared_type;
+            }
+            else
+            {
+                return ERR_SEMANTIC_TYPE;
+            }
+        }
+        else
+        {
+            final_type = real_type;
+        }
+
+        if (final_type == TYPE_BOOL)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        sym_result = scope_declare(ctx->scopes, name, &sym);
+        if (sym_result == SYMTABLE_ERR_ALREADY_EXISTS)
+        {
+            return ERR_SEMANTIC_REDEFINE;
+        }
+        else if (sym_result == SYMTABLE_ERR_ALLOC)
+        {
+            return ERR_INTERNAL;
+        }
+
+        rc = sem_rename_id_with_uid(node->shared_def.variable_name, sym->data.var.uid);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+
+        sym->data.var.is_mutable = node->kind == AST_VAR_DEF;
+        sym->data.var.type = final_type;
+        node->shared_def.variable_name->data_type = type_to_ast_node(final_type);
+
+        return ERR_OK;
+    }
     case AST_ASSIGN:
+    {
+        symbol_t *sym = NULL;
         rc = sem_visit_expr(ctx, node->assign.value);
         if (rc != ERR_OK)
         {
             return rc;
         }
-        /* TODO (IFJ-46): Zkontrolovat assign.target přes scope_lookup (existuje, je var) */
+        type_t real_type = ast_node_to_type(node->assign.value->data_type);
+        if (real_type == TYPE_UNKNOWN)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        sym = scope_lookup(ctx->scopes, node->assign.target->id.name);
+        if (sym == NULL)
+        {
+            return ERR_SEMANTIC_UNDEFINED;
+        }
+        else if (sym->kind == SYMBOL_FUNC)
+        {
+            return ERR_SEMANTIC_READONLY;
+        }
+        else if (!sym->data.var.is_mutable)
+        {
+            return ERR_SEMANTIC_READONLY;
+        }
+
+        type_t var_type = sym->data.var.type;
+        if (real_type != var_type && !(real_type == TYPE_INT && var_type == TYPE_DOUBLE))
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        rc = sem_rename_id_with_uid(node->assign.target, sym->data.var.uid);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+
+        node->assign.target->data_type = type_to_ast_node(sym->data.var.type);
         return ERR_OK;
+    }
 
     case AST_RETURN:
+    {
         if (node->ret_node.value != NULL)
         {
             rc = sem_visit_expr(ctx, node->ret_node.value);
@@ -616,8 +752,30 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
                 return rc;
             }
         }
-        /* TODO (IFJ-49): Kontrola návratového typu vůči ctx->current_func */
+
+        type_t ret_type = ctx->current_func->data.func.return_type;
+        if (ret_type == TYPE_UNKNOWN)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        if (node->ret_node.value == NULL && ret_type != TYPE_UNIT)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+
+        if (ret_type == TYPE_UNIT)
+        {
+            return ERR_OK;
+        }
+
+        type_t value_type = ast_node_to_type(node->ret_node.value->data_type);
+        if (value_type != ret_type && !(ret_type == TYPE_DOUBLE && value_type == TYPE_INT))
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
         return ERR_OK;
+    }
 
     case AST_IF:
         rc = sem_visit_expr(ctx, node->if_condition.condition);
@@ -679,15 +837,15 @@ static int register_builtin(scope_stack_t *scopes, const char *name, type_t ret_
 
     sym->data.func.return_type = ret_type;
     sym->data.func.is_defined = true;
-    sym->data.func.param_count = param_count;
 
     if (param_count > 0)
     {
-        sym->data.func.params = malloc(param_count * sizeof(param_t));
+        sym->data.func.params = calloc(param_count, sizeof(param_t));
         if (sym->data.func.params == NULL)
         {
             return ERR_INTERNAL;
         }
+        sym->data.func.param_count = param_count;
 
         for (size_t i = 0; i < sym->data.func.param_count; i++)
         {
@@ -733,9 +891,8 @@ static int sem_register_builtins(sem_ctx_t *ctx)
         return rc;
     }
 
-    /* print(...) -> parametrů má libovolně, řešíme speciální výjimkou u AST_CALL.
-       Registrujeme s param_count = 0. Návratový typ Unit. */
-    if ((rc = register_builtin(ctx->scopes, "print", TYPE_UNIT, 0, NULL)) != ERR_OK)
+    type_t t_print[] = {TYPE_UNKNOWN};
+    if ((rc = register_builtin(ctx->scopes, "print", TYPE_UNIT, 1, t_print)) != ERR_OK)
     {
         return rc;
     }
@@ -746,7 +903,7 @@ static int sem_register_builtins(sem_ctx_t *ctx)
         return rc;
     }
 
-    type_t t_toStr[] = {TYPE_INT};
+    type_t t_toStr[] = {TYPE_UNKNOWN};
     if ((rc = register_builtin(ctx->scopes, "toStr", TYPE_STRING, 1, t_toStr)) != ERR_OK)
     {
         return rc;
@@ -785,31 +942,67 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
 {
     assert(func_node != NULL && func_node->kind == AST_FUNC_DEF);
 
+    ctx->current_func = scope_lookup_function(ctx->scopes, func_node->func_def.func_name->id.name);
+    if (ctx->current_func == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+
     if (!scope_push(ctx->scopes))
     {
         return ERR_INTERNAL;
     }
 
     int rc = ERR_OK;
+    symtable_result_t sym_result;
+    symbol_t *sym = NULL;
+    ast_node_array_t *list = NULL;
+    size_t count = 0;
 
-    /* TODO (IFJ-46): Registrovat parametry z func_node->func_def.params_array do otevřeného scope
-     */
+    if (func_node->func_def.params_array.node_count != 0)
+    {
+        list = &func_node->func_def.params_array.data_items[0]->params_args_array.list_array;
+        count = list->node_count;
+    }
 
-    if (func_node->func_def.body != NULL)
+    for (size_t i = 0; i < count && rc == ERR_OK; i++)
+    {
+        ast_node_t *param = list->data_items[i];
+        if (param == NULL || param->kind != AST_PARAM)
+        {
+            rc = ERR_INTERNAL;
+            break;
+        }
+
+        const char *name = param->param.variable_name->id.name;
+
+        type_t declared_type = ast_node_to_type(param->param.declared_type);
+        if (declared_type == TYPE_UNKNOWN)
+        {
+            rc = ERR_SEMANTIC_UNDEFINED;
+            break;
+        }
+
+        sym_result = scope_declare(ctx->scopes, name, &sym);
+        if (sym_result == SYMTABLE_ERR_ALREADY_EXISTS)
+        {
+            rc = ERR_SEMANTIC_REDEFINE;
+            break;
+        }
+        else if (sym_result == SYMTABLE_ERR_ALLOC)
+        {
+            rc = ERR_INTERNAL;
+            break;
+        }
+        sym->data.var.type = declared_type;
+        sym->data.var.is_mutable = false;
+    }
+
+    if (func_node->func_def.body != NULL && rc == ERR_OK)
     {
         if (func_node->func_def.body->kind == AST_BLOCK)
         {
-            /* Hlavní blok těla funkce sdílí scope s parametry (nevytváří nový scope_push),
-             * takže redefinice parametru v těle funkce vyhodí chybu 4. */
-            ast_node_array_t *stmts = &func_node->func_def.body->block.statements;
-            for (size_t i = 0; i < stmts->node_count; i++)
-            {
-                rc = sem_visit_stmt(ctx, stmts->data_items[i]);
-                if (rc != ERR_OK)
-                {
-                    break;
-                }
-            }
+            rc = sem_visit_block(ctx, func_node->func_def.body);
         }
         else
         {
@@ -819,6 +1012,38 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
 
     /* TODO (IFJ-49): Kontrola návratové hodnoty těla funkce a případné odvození typu */
 
+    if (rc == ERR_OK)
+    {
+        type_t last_statement_type = sem_body_result_type(ctx, func_node->func_def.body);
+        type_t func_type = ast_node_to_type(func_node->func_def.return_type);
+        switch (func_type)
+        {
+        case TYPE_UNIT:
+            break;
+        case TYPE_UNKNOWN:
+            if (last_statement_type == TYPE_UNKNOWN || last_statement_type == TYPE_BOOL)
+            {
+                rc = ERR_SEMANTIC_TYPE;
+            }
+            else if (last_statement_type != TYPE_UNIT && func_node->func_def.is_main)
+            {
+                rc = ERR_SEMANTIC_TYPE;
+            }
+            else
+            {
+                ctx->current_func->data.func.return_type = last_statement_type;
+            }
+            break;
+        default:
+            if (last_statement_type != func_type &&
+                !(last_statement_type == TYPE_INT && func_type == TYPE_DOUBLE))
+            {
+                rc = ERR_SEMANTIC_TYPE;
+            }
+            break;
+        }
+    }
+    ctx->current_func = NULL;
     scope_pop(ctx->scopes);
     return rc;
 }
