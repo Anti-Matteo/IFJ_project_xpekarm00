@@ -12,6 +12,14 @@
 
 #include "ast.h"
 #include "scope.h"
+
+typedef enum
+{
+    FUNC_NOT_VISITED,
+    FUNC_IN_PROGRESS,
+    FUNC_DONE
+} func_state_t;
+
 /**
  * @brief Kontext sémantické analýzy předávaný při průchodu stromem.
  */
@@ -19,6 +27,8 @@ typedef struct
 {
     scope_stack_t *scopes;  /**< Zásobník rozsahů platnosti a tabulka funkcí */
     symbol_t *current_func; /**< Právě analyzovaná funkce (pro kontrolu return) */
+    ast_node_t *program;
+    func_state_t *func_states;
 } sem_ctx_t;
 
 /**

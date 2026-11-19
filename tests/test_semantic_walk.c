@@ -360,7 +360,8 @@ static void add_param(ast_node_t *fn, const char *name, ast_builtin_t builtin)
 static ast_node_t *mk_prog_main(ast_node_t **out_body)
 {
     ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
-    mk_func(prog, "main", true, out_body);
+    ast_node_t *main_fn = mk_func(prog, "main", true, out_body);
+    main_fn->func_def.return_type = mk_type(AST_BUILTIN_UNIT, NULL);
     return prog;
 }
 
@@ -521,6 +522,12 @@ static void test_params(void)
     add_main(prog);
     CHECK(semantic_run(prog) == ERR_OK, "pouziti parametru a v tele -> OK");
     CHECK(use->data_type == &ast_type_int, "parametr a ma typ Int");
+    ast_node_t *param_name = fn->func_def.params_array.data_items[0]
+                                 ->params_args_array.list_array.data_items[0]
+                                 ->param.variable_name;
+    CHECK(is_renamed(param_name, "a"), "parametr a v hlavicce prejmenovan na a$uid");
+    CHECK(strcmp(param_name->id.name, use->id.name) == 0,
+          "parametr v hlavicce i jeho pouziti maji stejne jmeno");
     ast_node_free(prog);
 
     /* def f(a: Int) = { a = 2 } */
@@ -591,6 +598,249 @@ static void test_assign(void)
           "prirazeni do nedefinovane y -> chyba 3");
 }
 
+/* ===================== Testy IFJ-49: návratové hodnoty ===================== */
+
+/* --- Další pomocné konstruktory --- */
+
+static ast_node_t *mk_unit(void)
+{
+    return ast_node_create(1, AST_UNIT_LIT);
+}
+
+/* Podmínka 1 < 2 (typ Boolean). */
+static ast_node_t *mk_cond(void)
+{
+    return mk_binop(AST_OP_LT, mk_int(1), mk_int(2));
+}
+
+static ast_node_t *mk_return(ast_node_t *value)
+{
+    ast_node_t *n = ast_node_create(1, AST_RETURN);
+    n->ret_node.value = value;
+    return n;
+}
+
+/* Volání name(arg) s jedním seznamem argumentů; arg == NULL znamená name(). */
+static ast_node_t *mk_call(const char *name, ast_node_t *arg)
+{
+    ast_node_t *n = ast_node_create(1, AST_CALL);
+    n->call.called_expression = make_id(name);
+    ast_node_t *list = ast_node_create(1, AST_ARGS_PARAMS_ARRAY);
+    if (arg != NULL)
+    {
+        ast_node_array_add(&list->params_args_array.list_array, arg);
+    }
+    ast_node_array_add(&n->call.args_array, list);
+    return n;
+}
+
+/* Blok s jediným příkazem. */
+static ast_node_t *mk_block1(ast_node_t *stmt)
+{
+    ast_node_t *b = mk_block();
+    add_stmt(b, stmt);
+    return b;
+}
+
+static ast_node_t *mk_if(ast_node_t *cond, ast_node_t *then_block, ast_node_t *else_block)
+{
+    ast_node_t *n = ast_node_create(1, AST_IF);
+    n->if_condition.condition = cond;
+    n->if_condition.then_branch = then_block;
+    n->if_condition.else_branch = else_block;
+    return n;
+}
+
+static ast_node_t *mk_while(ast_node_t *cond, ast_node_t *body)
+{
+    ast_node_t *n = ast_node_create(1, AST_WHILE);
+    n->while_loop.condition = cond;
+    n->while_loop.body = body;
+    return n;
+}
+
+/* Přidá funkci s jednořádkovým tělem; ret_type == NULL znamená neuvedený typ. */
+static ast_node_t *mk_func_expr(ast_node_t *prog, const char *name, ast_node_t *ret_type,
+                                ast_node_t *body_expr)
+{
+    ast_node_t *fn = ast_node_create(1, AST_FUNC_DEF);
+    fn->func_def.func_name = make_id(name);
+    fn->func_def.return_type = ret_type;
+    ast_node_array_add(&fn->func_def.params_array, ast_node_create(1, AST_ARGS_PARAMS_ARRAY));
+    fn->func_def.body = body_expr;
+    ast_node_array_add(&prog->program.body, fn);
+    return fn;
+}
+
+/* Spustí analýzu, uvolní strom a vrátí návratový kód. */
+static int run_and_free(ast_node_t *prog)
+{
+    int rc = semantic_run(prog);
+    ast_node_free(prog);
+    return rc;
+}
+
+/* Program s funkcí `def f(): ret_type = { stmt }` (ret_type NULL = neuveden) a s @main. */
+static int run_func_block(ast_node_t *ret_type, ast_node_t *stmt)
+{
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    ast_node_t *body;
+    ast_node_t *fn = mk_func(prog, "f", false, &body);
+    fn->func_def.return_type = ret_type;
+    add_stmt(body, stmt);
+    add_main(prog);
+    return run_and_free(prog);
+}
+
+/* Program s funkcí `def f(): ret_type = expr` (jednořádkové tělo) a s @main. */
+static int run_func_expr(ast_node_t *ret_type, ast_node_t *expr)
+{
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    mk_func_expr(prog, "f", ret_type, expr);
+    add_main(prog);
+    return run_and_free(prog);
+}
+
+/* --- Příkaz return (2.3, bod 1 a poslední odstavec) --- */
+
+static void test_return(void)
+{
+    printf("--- Test: prikaz return ---\n");
+
+    CHECK(run_func_block(NULL, mk_return(mk_int(5))) == ERR_SEMANTIC_TYPE,
+          "return ve funkci bez uvedeneho typu -> chyba 6");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_UNIT, NULL), mk_return(NULL)) == ERR_OK,
+          "return bez hodnoty ve funkci : Unit -> OK");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL), mk_return(NULL)) == ERR_SEMANTIC_TYPE,
+          "return bez hodnoty ve funkci : Int -> chyba 6");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_UNIT, NULL), mk_return(mk_int(5))) == ERR_OK,
+          "return 5 ve funkci : Unit -> OK (hodnota se zahodi)");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_DOUBLE, NULL), mk_return(mk_int(5))) == ERR_OK,
+          "return 5 ve funkci : Double -> OK (Int -> Double)");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL), mk_return(mk_double(2.5))) ==
+              ERR_SEMANTIC_TYPE,
+          "return 2.5 ve funkci : Int -> chyba 6");
+}
+
+/* --- Výsledek těla funkce (2.3, bod 2) --- */
+
+static void test_body_result(void)
+{
+    printf("--- Test: vysledek tela funkce ---\n");
+
+    CHECK(run_func_expr(mk_type(AST_BUILTIN_INT, NULL), mk_int(5)) == ERR_OK,
+          "def f(): Int = 5 -> OK");
+    CHECK(run_func_expr(mk_type(AST_BUILTIN_DOUBLE, NULL), mk_int(5)) == ERR_OK,
+          "def f(): Double = 5 -> OK (Int -> Double)");
+    CHECK(run_func_expr(mk_type(AST_BUILTIN_INT, NULL), mk_str("a")) == ERR_SEMANTIC_TYPE,
+          "def f(): Int = \"a\" -> chyba 6");
+    CHECK(run_func_expr(NULL, mk_cond()) == ERR_SEMANTIC_TYPE,
+          "def f() = 1 < 2 -> chyba 6 (Boolean nelze vratit)");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL), mk_expr_stmt(mk_int(5))) == ERR_OK,
+          "blok konci vyrazem 5, typ Int -> OK");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL),
+                         mk_def(AST_VAL_DEF, "x", NULL, mk_int(5))) == ERR_SEMANTIC_TYPE,
+          "blok konci val (vysledek Unit), typ Int -> chyba 6");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL),
+                         mk_while(mk_cond(), mk_block1(mk_expr_stmt(mk_unit())))) ==
+              ERR_SEMANTIC_TYPE,
+          "blok konci while (vysledek Unit), typ Int -> chyba 6");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_UNIT, NULL), mk_expr_stmt(mk_int(5))) == ERR_OK,
+          "blok konci vyrazem 5, typ Unit -> OK (vysledek se zahodi)");
+
+    /* Odvozený typ: @main def main(): Unit = { val x: String = f() }; def f() = 5 */
+    ast_node_t *body;
+    ast_node_t *prog = mk_prog_main(&body);
+    add_stmt(body, mk_def(AST_VAL_DEF, "x", mk_type(AST_BUILTIN_STRING, NULL), mk_call("f", NULL)));
+    mk_func_expr(prog, "f", NULL, mk_int(5));
+    CHECK(run_and_free(prog) == ERR_SEMANTIC_TYPE,
+          "def f() = 5 odvodi Int, val x: String = f() -> chyba 6");
+}
+
+/* --- if jako poslední příkaz (2.3, bod 3) --- */
+
+static void test_if_last(void)
+{
+    printf("--- Test: if jako posledni prikaz tela ---\n");
+
+    CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL),
+                         mk_if(mk_cond(), mk_block1(mk_return(mk_int(1))),
+                               mk_block1(mk_return(mk_int(2))))) == ERR_OK,
+          "typ Int, obe vetve return -> OK");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL),
+                         mk_if(mk_cond(), mk_block1(mk_return(mk_int(1))),
+                               mk_block1(mk_expr_stmt(mk_int(5))))) == ERR_SEMANTIC_TYPE,
+          "typ Int, jen then vetev return -> chyba 6");
+    CHECK(
+        run_func_block(NULL, mk_if(mk_cond(), mk_block1(mk_expr_stmt(mk_call("print", mk_int(1)))),
+                                   mk_block1(mk_expr_stmt(mk_call("print", mk_int(2)))))) == ERR_OK,
+        "bez typu, obe vetve Unit -> OK (odvodi Unit)");
+    CHECK(run_func_block(NULL, mk_if(mk_cond(), mk_block1(mk_expr_stmt(mk_int(5))),
+                                     mk_block1(mk_expr_stmt(mk_int(6))))) == ERR_SEMANTIC_TYPE,
+          "bez typu, obe vetve Int -> chyba 6 (if neni vyraz)");
+    CHECK(run_func_block(mk_type(AST_BUILTIN_UNIT, NULL),
+                         mk_if(mk_cond(), mk_block1(mk_expr_stmt(mk_int(5))),
+                               mk_block1(mk_expr_stmt(mk_int(6))))) == ERR_OK,
+          "typ Unit, vetve Int -> OK (vysledek se zahodi)");
+}
+
+/* --- @main s odvozeným typem (sekce 2) --- */
+
+static void test_main_result(void)
+{
+    printf("--- Test: vysledek @main bez uvedeneho typu ---\n");
+
+    /* @main def main() = { 5 } */
+    ast_node_t *body;
+    ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+    mk_func(prog, "main", true, &body);
+    add_stmt(body, mk_expr_stmt(mk_int(5)));
+    CHECK(run_and_free(prog) == ERR_SEMANTIC_TYPE, "@main bez typu konci vyrazem Int -> chyba 6");
+
+    /* @main def main() = { print(1) } */
+    prog = ast_node_create(1, AST_PROGRAM);
+    mk_func(prog, "main", true, &body);
+    add_stmt(body, mk_expr_stmt(mk_call("print", mk_int(1))));
+    CHECK(run_and_free(prog) == ERR_OK, "@main bez typu konci print (Unit) -> OK");
+}
+
+/* --- Pořadí analýzy a rekurze (2.3, poslední odstavce) --- */
+
+static void test_call_order_and_recursion(void)
+{
+    printf("--- Test: volani pred definici a rekurze ---\n");
+
+    /* @main def main(): Unit = { val x: Int = f() }; def f() = 5 */
+    ast_node_t *body;
+    ast_node_t *prog = mk_prog_main(&body);
+    add_stmt(body, mk_def(AST_VAL_DEF, "x", mk_type(AST_BUILTIN_INT, NULL), mk_call("f", NULL)));
+    mk_func_expr(prog, "f", NULL, mk_int(5));
+    CHECK(run_and_free(prog) == ERR_OK, "volani f() pred jeji definici (f bez typu) -> OK");
+
+    /* def f() = f() */
+    CHECK(run_func_expr(NULL, mk_call("f", NULL)) == ERR_SEMANTIC_TYPE,
+          "prima rekurze bez uvedeneho typu -> chyba 6");
+
+    /* def f(): Int = f() */
+    CHECK(run_func_expr(mk_type(AST_BUILTIN_INT, NULL), mk_call("f", NULL)) == ERR_OK,
+          "prima rekurze s uvedenym typem -> OK");
+
+    /* def a() = b(); def b() = a() */
+    prog = ast_node_create(1, AST_PROGRAM);
+    mk_func_expr(prog, "a", NULL, mk_call("b", NULL));
+    mk_func_expr(prog, "b", NULL, mk_call("a", NULL));
+    add_main(prog);
+    CHECK(run_and_free(prog) == ERR_SEMANTIC_TYPE, "neprima rekurze, obe bez typu -> chyba 6");
+
+    /* def a(): Int = b(); def b() = a()
+     * Nase volba (otazka na foru): staci, kdyz typ ma aspon jedna funkce v kruhu. */
+    prog = ast_node_create(1, AST_PROGRAM);
+    mk_func_expr(prog, "a", mk_type(AST_BUILTIN_INT, NULL), mk_call("b", NULL));
+    mk_func_expr(prog, "b", NULL, mk_call("a", NULL));
+    add_main(prog);
+    CHECK(run_and_free(prog) == ERR_OK, "neprima rekurze, a ma typ, b ne -> OK (nase volba)");
+}
+
 /* --- Hlavní spouštěcí funkce --- */
 
 int main(void)
@@ -614,6 +864,11 @@ int main(void)
     test_shadowing_and_siblings();
     test_params();
     test_assign();
+    test_return();
+    test_body_result();
+    test_if_last();
+    test_main_result();
+    test_call_order_and_recursion();
 
     /* 3. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
     printf("--- Test: Zakladni pruchod stromem a data_type ---\n");
@@ -628,6 +883,7 @@ int main(void)
 
     ast_node_t *fn_main = ast_node_create(4, AST_FUNC_DEF);
     fn_main->func_def.is_main = true;
+    fn_main->func_def.return_type = mk_type(AST_BUILTIN_UNIT, NULL);
     fn_main->func_def.func_name = make_id("run");
 
     ast_node_t *main_block = ast_node_create(5, AST_BLOCK);
