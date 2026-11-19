@@ -550,18 +550,23 @@ static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
         return ERR_SEMANTIC_UNDEFINED;
     }
 
-    if (strcmp(sym->name, "print") == 0)
-    {
-        call_node->data_type = &ast_type_unit;
-        return ERR_OK;
-    }
-
     ast_node_t *args_list = call_node->call.args_array.data_items[0];
     ast_node_array_t *items = &args_list->params_args_array.list_array;
 
     if (sym->data.func.param_count != items->node_count)
     {
         return ERR_SEMANTIC_ARGUMENTS;
+    }
+
+    if (strcmp(sym->name, "print") == 0 || strcmp(sym->name, "toStr") == 0)
+    {
+        ast_node_t *arg_type = items->data_items[0]->data_type;
+        if (arg_type == NULL || arg_type == &ast_type_boolean)
+        {
+            return ERR_SEMANTIC_ARGUMENTS;
+        }
+        call_node->data_type = type_to_ast_node(sym->data.func.return_type);
+        return ERR_OK;
     }
 
     for (size_t i = 0; i < items->node_count; i++)
@@ -883,9 +888,8 @@ static int sem_register_builtins(sem_ctx_t *ctx)
         return rc;
     }
 
-    /* print(...) -> parametrů má libovolně, řešíme speciální výjimkou u AST_CALL.
-       Registrujeme s param_count = 0. Návratový typ Unit. */
-    if ((rc = register_builtin(ctx->scopes, "print", TYPE_UNIT, 0, NULL)) != ERR_OK)
+    type_t t_print[] = {TYPE_UNKNOWN};
+    if ((rc = register_builtin(ctx->scopes, "print", TYPE_UNIT, 1, t_print)) != ERR_OK)
     {
         return rc;
     }
@@ -896,7 +900,7 @@ static int sem_register_builtins(sem_ctx_t *ctx)
         return rc;
     }
 
-    type_t t_toStr[] = {TYPE_INT};
+    type_t t_toStr[] = {TYPE_UNKNOWN};
     if ((rc = register_builtin(ctx->scopes, "toStr", TYPE_STRING, 1, t_toStr)) != ERR_OK)
     {
         return rc;
