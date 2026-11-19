@@ -11,6 +11,7 @@
 #include "ast.h"
 #include "parser.h"
 #include "semantic.h"
+#include "generator.h"
 #include <stdio.h>
 
 int main(void)
@@ -30,7 +31,7 @@ int main(void)
         rc = semantic_run(program);
         if (rc == ERR_OK)
         {
-            // zavolej generátor kodu a výsledek dej na stdout
+            rc = generate_code(program);
         }
     }
 
