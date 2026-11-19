@@ -542,12 +542,15 @@ static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
         }
     }
 
-    /* TODO (IFJ-48): Ověřit volanou funkci v call_node->call.called_expression,
-     * zkontrolovat argumenty a nastavit call_node->data_type */
     symbol_t *sym = scope_lookup_function(ctx->scopes, call_node->call.called_expression->id.name);
     if (sym == NULL)
     {
         return ERR_SEMANTIC_UNDEFINED;
+    }
+
+    if (call_node->call.args_array.node_count != 1)
+    {
+        return ERR_SEMANTIC_ARGUMENTS;
     }
 
     ast_node_t *args_list = call_node->call.args_array.data_items[0];
