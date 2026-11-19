@@ -1040,6 +1040,11 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
         }
         sym->data.var.type = declared_type;
         sym->data.var.is_mutable = false;
+        rc = sem_rename_id_with_uid(param->param.variable_name, sym->data.var.uid);
+        if (rc != ERR_OK)
+        {
+            break;
+        }
     }
 
     if (func_node->func_def.body != NULL && rc == ERR_OK)

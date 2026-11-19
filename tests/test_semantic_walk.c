@@ -521,6 +521,12 @@ static void test_params(void)
     add_main(prog);
     CHECK(semantic_run(prog) == ERR_OK, "pouziti parametru a v tele -> OK");
     CHECK(use->data_type == &ast_type_int, "parametr a ma typ Int");
+    ast_node_t *param_name = fn->func_def.params_array.data_items[0]
+                                 ->params_args_array.list_array.data_items[0]
+                                 ->param.variable_name;
+    CHECK(is_renamed(param_name, "a"), "parametr a v hlavicce prejmenovan na a$uid");
+    CHECK(strcmp(param_name->id.name, use->id.name) == 0,
+          "parametr v hlavicce i jeho pouziti maji stejne jmeno");
     ast_node_free(prog);
 
     /* def f(a: Int) = { a = 2 } */
