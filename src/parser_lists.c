@@ -8,6 +8,7 @@
 
 #include "parser_internal.h"
 #include "errors.h"
+#include "expr.h"
 
 int parse_params(parser_t *p, ast_node_t **out_params)
 {
@@ -154,95 +155,6 @@ int parse_params(parser_t *p, ast_node_t **out_params)
     return ERR_OK;
 }
 
-/**
- * @brief Temporary funkce pro AST parseru, která vezme hodnotu tokenu typu INT, DOUBLE, STRING nebo
- * ID a vrací ji jako AST uzel.
- * @param p Ukazatel na parser (obsahuje token buffer).
- * @param out_expr Ukazatel na ukazatel, do kterého se uloží vytvořený AST uzel.
- * @return ERR_OK při úspěchu, jinak ERR_SYNTAX při chybném tokenu nebo ERR_INTERNAL.
- */
-static int parse_expr_stub(parser_t *p, ast_node_t **out_expr)
-{
-    token tok;
-    *out_expr = NULL;
-
-    int result = tok_buffer_peek(0, &p->tb, &tok);
-    if (result != ERR_OK)
-    {
-        return result;
-    }
-
-    ast_node_t *expr_node = NULL;
-    switch (tok.type)
-    {
-    case TOK_INT:
-        expr_node = ast_node_create(tok.line, AST_INT_LIT);
-        if (expr_node == NULL)
-        {
-            return ERR_INTERNAL;
-        }
-
-        expr_node->lit_int.int_num = tok.value.int_value;
-        break;
-
-    case TOK_DOUBLE:
-        expr_node = ast_node_create(tok.line, AST_DOUBLE_LIT);
-        if (expr_node == NULL)
-        {
-            return ERR_INTERNAL;
-        }
-
-        expr_node->lit_double.double_num = tok.value.double_value;
-        break;
-
-    case TOK_STRING:
-        expr_node = ast_node_create(tok.line, AST_STR_LIT);
-        if (expr_node == NULL)
-        {
-            return ERR_INTERNAL;
-        }
-
-        expr_node->lit_string.string_value = tok_buffer_take_str(&p->tb);
-        break;
-
-    case TOK_ID:
-        expr_node = ast_node_create(tok.line, AST_ID);
-        if (expr_node == NULL)
-        {
-            return ERR_INTERNAL;
-        }
-
-        expr_node->id.name = tok_buffer_take_str(&p->tb);
-        break;
-    case TOK_LPAR:
-        tok_buffer_consume(&p->tb);
-
-        result = tok_buffer_peek(0, &p->tb, &tok);
-        if (result != ERR_OK)
-        {
-            return result;
-        }
-        if (tok.type != TOK_RPAR)
-        {
-            return ERR_SYNTAX;
-        }
-
-        expr_node = ast_node_create(tok.line, AST_UNIT_LIT);
-        if (expr_node == NULL)
-        {
-            return ERR_INTERNAL;
-        }
-        break;
-
-    default:
-        return ERR_SYNTAX;
-    }
-
-    tok_buffer_consume(&p->tb);
-    *out_expr = expr_node;
-    return ERR_OK;
-}
-
 int parse_args(parser_t *p, ast_node_t **out_args)
 {
     token tok;
@@ -284,7 +196,7 @@ int parse_args(parser_t *p, ast_node_t **out_args)
     {
         ast_node_t *expr_node = NULL;
 
-        int result_parse_expr = parse_expr_stub(p, &expr_node);
+        int result_parse_expr = parse_expr(p, &expr_node);
         if (result_parse_expr != ERR_OK)
         {
             ast_node_free(args_arr_node);
