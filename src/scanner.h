@@ -56,6 +56,10 @@ typedef enum
     TOK_KW_VAL,
     TOK_KW_VAR,
     TOK_KW_WHILE,
+    TOK_BOOL,
+    TOK_NOT,
+    TOK_AND,
+    TOK_OR,
 
     /* Klíčová slova pod čarou */
     TOK_KW_BOOLEAN,
@@ -74,6 +78,7 @@ typedef union
     double double_value;
     char *string_value;
     char *id_value;
+    bool bool_value;
 } tok_value;
 
 /**

@@ -580,6 +580,39 @@ int get_next_token(scanner *sc, token *tok)
                 else
                 {
                     ungetc(peek, file);
+                    tok->type = TOK_NOT;
+                    dstr_free(&str_buffer);
+                    return check_token(sc, tok);
+                }
+            }
+            else if (c == '&')
+            {
+                int peek = fgetc(file);
+                if (peek == '&')
+                {
+                    tok->type = TOK_AND;
+                    dstr_free(&str_buffer);
+                    return check_token(sc, tok);
+                }
+                else
+                {
+                    ungetc(peek, file);
+                    dstr_free(&str_buffer);
+                    return ERR_LEXICAL;
+                }
+            }
+            else if (c == '|')
+            {
+                int peek = fgetc(file);
+                if (peek == '|')
+                {
+                    tok->type = TOK_OR;
+                    dstr_free(&str_buffer);
+                    return check_token(sc, tok);
+                }
+                else
+                {
+                    ungetc(peek, file);
                     dstr_free(&str_buffer);
                     return ERR_LEXICAL;
                 }
@@ -763,8 +796,21 @@ int get_next_token(scanner *sc, token *tok)
                 }
                 else
                 {
-                    tok->type = TOK_ID;
-                    tok->value.id_value = dstr_take(&str_buffer);
+                    if (strcmp(str_buffer.data, "true") == 0)
+                    {
+                        tok->type = TOK_BOOL;
+                        tok->value.bool_value = true;
+                    }
+                    else if (strcmp(str_buffer.data, "false") == 0)
+                    {
+                        tok->type = TOK_BOOL;
+                        tok->value.bool_value = false;
+                    }
+                    else
+                    {
+                        tok->type = TOK_ID;
+                        tok->value.id_value = dstr_take(&str_buffer);
+                    }
                 }
                 dstr_free(&str_buffer);
 

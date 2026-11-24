@@ -8,7 +8,7 @@
  *
  * Překlad a spuštění (z kořene repozitáře):
  *   gcc -std=c11 -Wall -Wextra -g -Isrc tests/test_scanner.c src/scanner.c -o tests/test_scanner
- *   ./tests/test_scanner
+ * ./tests/test_scanner
  *
  * Kontrola paměti (Valgrind - Linux/Merlin):
  *   valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1
@@ -244,6 +244,29 @@ static void assert_token_sequence(const char *input, const token_type *expected,
         tests_failed++;
     }
 
+    scanner_destroy(&sc);
+    fclose(f);
+}
+
+/* Ověří pravdivostní literál (TOK_BOOL) a jeho hodnotu */
+static void assert_bool_token(const char *input, bool expected_val, const char *desc)
+{
+    tests_run++;
+    FILE *f = open_mem_stream(input);
+    scanner sc;
+    scanner_init(&sc, f);
+    token tok = {0};
+
+    int rc = get_next_token(&sc, &tok);
+    if (rc != ERR_OK || tok.type != TOK_BOOL || tok.value.bool_value != expected_val)
+    {
+        tests_failed++;
+        fprintf(stderr, "[FAIL] Test #%d (%s): input='%s' -> rc=%d, type=%d, val=%d (exp %d)\n",
+                tests_run, desc, input, rc, (int)tok.type,
+                tok.type == TOK_BOOL ? (int)tok.value.bool_value : -1, (int)expected_val);
+    }
+
+    free_tok_mem(&tok);
     scanner_destroy(&sc);
     fclose(f);
 }
@@ -871,14 +894,65 @@ static void test_section_had_newline(void)
     }
 
     /* 8-15. Další neplatné znaky v jazyce */
-    assert_lex_error("!", "Samotny vykricnik !");
-    assert_lex_error("!a", "Vykricnik pred identifikátorem !a");
     assert_lex_error("#", "Krizek #");
     assert_lex_error("$", "Dolar $");
     assert_lex_error("%", "Procento %");
     assert_lex_error("&", "Ampersand &");
     assert_lex_error("|", "Svislitko |");
     assert_lex_error("~", "Vlnovka ~");
+}
+
+static void test_section_boolthen(void)
+{
+    /* Samostatné operátory a literály */
+    assert_single_token("!", TOK_NOT, "NOT (!)");
+    assert_single_token("&&", TOK_AND, "AND (&&)");
+    assert_single_token("||", TOK_OR, "OR (||)");
+    assert_bool_token("true", true, "Boolean literal true");
+    assert_bool_token("false", false, "Boolean literal false");
+
+    /* Identifikátory podobné true/false musí zůstat TOK_ID */
+    assert_id_token("true1", "true1", "true1 je ID");
+    assert_id_token("false_flag", "false_flag", "false_flag je ID");
+    assert_id_token("True", "True", "True s velkym T je ID");
+    assert_id_token("FALSE", "FALSE", "FALSE velkymi pismeny je ID");
+    assert_id_token("_true", "_true", "_true je ID");
+
+    /* Sekvence a rozlišení ! vs !=, slepené operátory bez mezer */
+    const token_type seq_neq[] = {TOK_ID, TOK_NEQ, TOK_ID, TOK_EOF};
+    assert_token_sequence("a!=b", seq_neq, 4, "a!=b bez mezer (NEQ)");
+
+    const token_type seq_not[] = {TOK_NOT, TOK_ID, TOK_EOF};
+    assert_token_sequence("!a", seq_not, 3, "!a (NOT)");
+
+    const token_type seq_not2[] = {TOK_NOT, TOK_NOT, TOK_ID, TOK_EOF};
+    assert_token_sequence("!!a", seq_not2, 4, "!!a (dvojita negace)");
+
+    const token_type seq_and_not[] = {TOK_ID, TOK_AND, TOK_NOT, TOK_ID, TOK_EOF};
+    assert_token_sequence("a&&!b", seq_and_not, 5, "a&&!b bez mezer");
+
+    const token_type seq_or[] = {TOK_ID, TOK_OR, TOK_ID, TOK_EOF};
+    assert_token_sequence("a||b", seq_or, 4, "a||b bez mezer");
+
+    const token_type seq_expr[] = {TOK_BOOL, TOK_AND, TOK_NOT, TOK_BOOL, TOK_OR,
+                                   TOK_ID,   TOK_NEQ, TOK_ID,  TOK_EOF};
+    assert_token_sequence("true&&!false||a!=b", seq_expr, 9,
+                          "Kombinace true, false, &&, !, ||, !=");
+
+    const token_type seq_par[] = {TOK_NOT, TOK_LPAR, TOK_ID, TOK_EQ, TOK_ID, TOK_RPAR, TOK_EOF};
+    assert_token_sequence("!(a == b)", seq_par, 7, "Negace uzavorkovaneho vyrazu");
+
+    /* Lexikální chyby (samotné & a |, liché počty) */
+    assert_lex_error("&", "Samotne & na EOF");
+    assert_lex_error("|", "Samotne | na EOF");
+    assert_lex_error("& ", "Samotne & pred mezerou");
+    assert_lex_error("| ", "Samotne | pred mezerou");
+    assert_lex_error("a & b", "Jedno & ve vyrazu");
+    assert_lex_error("a | b", "Jedno | ve vyrazu");
+    assert_lex_error("a &&& b", "Tri & za sebou");
+    assert_lex_error("a ||| b", "Tri | za sebou");
+    assert_lex_error("&|", "Kombinace &|");
+    assert_lex_error("|&", "Kombinace |&");
 }
 
 int main(void)
@@ -893,6 +967,7 @@ int main(void)
     test_section_comments();
     test_section_indentation();
     test_section_had_newline();
+    test_section_boolthen();
 
     printf("==================================================\n");
     printf("Scanner testy dokonceny: %d/%d proslo (%d selhalo)\n", tests_run - tests_failed,
