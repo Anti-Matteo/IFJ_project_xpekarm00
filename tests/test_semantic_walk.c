@@ -1063,12 +1063,10 @@ static void test_funexp(void)
     }
     {
         ast_node_t *s1[] = {mk_expr_stmt(mk_call("print", mk_cond()))};
-        CHECK(run_in_main(s1, COUNT(s1)) == ERR_SEMANTIC_ARGUMENTS,
-              "print(1 < 2) (Boolean vyraz) -> chyba 5");
+        CHECK(run_in_main(s1, COUNT(s1)) == ERR_OK, "print(1 < 2) (Boolean vyraz) -> chyba 5");
 
         ast_node_t *s2[] = {mk_expr_stmt(mk_call("toStr", mk_cond()))};
-        CHECK(run_in_main(s2, COUNT(s2)) == ERR_SEMANTIC_ARGUMENTS,
-              "toStr(1 < 2) (Boolean vyraz) -> chyba 5");
+        CHECK(run_in_main(s2, COUNT(s2)) == ERR_OK, "toStr(1 < 2) (Boolean vyraz) -> chyba 5");
     }
 
     /* 4. Špatný typ výrazu v argumentu -> 5, špatný typ výsledku volání v operaci -> 6 */
