@@ -326,17 +326,21 @@ static bool sem_ends_with_return(const ast_node_t *node)
 
 static type_t sem_body_result_type(sem_ctx_t *ctx, ast_node_t *body)
 {
-    if (body->kind != AST_BLOCK)
+    ast_node_t *last_statement = body;
+    if (body->kind == AST_BLOCK)
+    {
+        if (body->block.statements.node_count == 0)
+        {
+            return TYPE_UNIT;
+        }
+
+        last_statement = body->block.statements.data_items[body->block.statements.node_count - 1];
+    }
+    // BOOLTHEN (else if) je AST_IF, necháme projít switchem pro rekurzivní vyhodnocení
+    else if (body->kind != AST_IF)
     {
         return ast_node_to_type(body->data_type);
     }
-
-    if (body->block.statements.node_count == 0)
-    {
-        return TYPE_UNIT;
-    }
-    ast_node_t *last_statement =
-        body->block.statements.data_items[body->block.statements.node_count - 1];
 
     switch (last_statement->kind)
     {
@@ -617,7 +621,7 @@ static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
     if (strcmp(sym->name, "print") == 0 || strcmp(sym->name, "toStr") == 0)
     {
         ast_node_t *arg_type = items->data_items[0]->data_type;
-        if (arg_type == NULL || arg_type == &ast_type_boolean)
+        if (arg_type == NULL)
         {
             return ERR_SEMANTIC_ARGUMENTS;
         }
@@ -722,11 +726,6 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
         else
         {
             final_type = real_type;
-        }
-
-        if (final_type == TYPE_BOOL)
-        {
-            return ERR_SEMANTIC_TYPE;
         }
 
         sym_result = scope_declare(ctx->scopes, name, &sym);
@@ -940,6 +939,11 @@ static int sem_register_builtins(sem_ctx_t *ctx)
     }
 
     if ((rc = register_builtin(ctx->scopes, "readDouble", TYPE_DOUBLE, 0, NULL)) != ERR_OK)
+    {
+        return rc;
+    }
+
+    if ((rc = register_builtin(ctx->scopes, "readBoolean", TYPE_BOOL, 0, NULL)) != ERR_OK)
     {
         return rc;
     }
@@ -1248,7 +1252,7 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
         case TYPE_UNIT:
             break;
         case TYPE_UNKNOWN:
-            if (last_statement_type == TYPE_UNKNOWN || last_statement_type == TYPE_BOOL)
+            if (last_statement_type == TYPE_UNKNOWN)
             {
                 rc = ERR_SEMANTIC_TYPE;
             }
