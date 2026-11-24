@@ -1107,6 +1107,26 @@ static int sem_resolve_calls(sem_ctx_t *ctx, ast_node_t *node)
             }
         }
 
+        // FUNEXP, prochází argumenty
+        for (size_t i = 0; i < node->call.args_array.node_count; i++)
+        {
+            ast_node_t *args_list = node->call.args_array.data_items[i];
+            if (args_list == NULL || args_list->kind != AST_ARGS_PARAMS_ARRAY)
+            {
+                return ERR_INTERNAL;
+            }
+
+            ast_node_array_t *items = &args_list->params_args_array.list_array;
+            for (size_t k = 0; k < items->node_count; k++)
+            {
+                rc = sem_resolve_calls(ctx, items->data_items[k]);
+                if (rc != ERR_OK)
+                {
+                    return rc;
+                }
+            }
+        }
+
         if (j == count)
         {
             break;
