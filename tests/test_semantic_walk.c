@@ -841,6 +841,144 @@ static void test_call_order_and_recursion(void)
     CHECK(run_and_free(prog) == ERR_OK, "neprima rekurze, a ma typ, b ne -> OK (nase volba)");
 }
 
+/* ===================== Testy FUNEXP (5.1): funkce ve výrazech ===================== */
+
+static void test_funexp(void)
+{
+    printf("--- Test: FUNEXP (funkce ve vyrazech a vnorena volani) ---\n");
+
+    /* 1. f(g(1)), kde g nemá návratový typ a je definována až pod main */
+    {
+        ast_node_t *body;
+        ast_node_t *prog = mk_prog_main(&body);
+        ast_node_t *call_g = mk_call("g", mk_int(1));
+        ast_node_t *call_f = mk_call("f", call_g);
+        ast_node_t *def_x = mk_def(AST_VAL_DEF, "x", NULL, call_f);
+        add_stmt(body, def_x);
+
+        ast_node_t *f_fn = mk_func_expr(prog, "f", mk_type(AST_BUILTIN_DOUBLE, NULL),
+                                        mk_binop(AST_OP_ADD, make_id("a"), mk_double(0.5)));
+        add_param(f_fn, "a", AST_BUILTIN_DOUBLE);
+
+        ast_node_t *g_fn =
+            mk_func_expr(prog, "g", NULL, mk_binop(AST_OP_MUL, make_id("k"), mk_int(2)));
+        add_param(g_fn, "k", AST_BUILTIN_INT);
+
+        CHECK(semantic_run(prog) == ERR_OK, "f(g(1)) s g bez anotace (Int -> Double) -> OK");
+        CHECK(call_g->data_type == &ast_type_int, "vnitrni volani g(1) ma data_type Int");
+        CHECK(call_f->data_type == &ast_type_double, "vnejsi volani f(g(1)) ma data_type Double");
+        CHECK(def_x->shared_def.variable_name->data_type == &ast_type_double,
+              "val x = f(g(1)) odvodi typ Double");
+        ast_node_free(prog);
+    }
+
+    /* 2. Odvozený návratový typ volané funkce uvnitř výrazu: val x = 1 + g() */
+    {
+        ast_node_t *body;
+        ast_node_t *prog = mk_prog_main(&body);
+        ast_node_t *expr = mk_binop(AST_OP_ADD, mk_int(1), mk_call("g", NULL));
+        ast_node_t *def_x = mk_def(AST_VAL_DEF, "x", NULL, expr);
+        add_stmt(body, def_x);
+        mk_func_expr(prog, "g", NULL, mk_double(2.5));
+
+        CHECK(semantic_run(prog) == ERR_OK, "val x = 1 + g() (g bez anotace, vraci Double) -> OK");
+        CHECK(expr->data_type == &ast_type_double, "vyraz 1 + g() ma data_type Double");
+        CHECK(def_x->shared_def.variable_name->data_type == &ast_type_double,
+              "promenna x ma data_type Double");
+        ast_node_free(prog);
+    }
+
+    /* 3. print / toStr s výrazem a vnořeným voláním jako argumentem */
+    {
+        ast_node_t *body;
+        ast_node_t *prog = mk_prog_main(&body);
+        /* print(toStr(1 + strLength("abcd"))) */
+        ast_node_t *inner_expr =
+            mk_binop(AST_OP_ADD, mk_int(1), mk_call("strLength", mk_str("abcd")));
+        ast_node_t *call_tostr = mk_call("toStr", inner_expr);
+        ast_node_t *call_print = mk_call("print", call_tostr);
+        add_stmt(body, mk_expr_stmt(call_print));
+
+        CHECK(semantic_run(prog) == ERR_OK, "print(toStr(1 + strLength(\"abcd\"))) -> OK");
+        CHECK(inner_expr->data_type == &ast_type_int, "1 + strLength(\"abcd\") ma typ Int");
+        CHECK(call_tostr->data_type == &ast_type_string, "toStr(...) ma typ String");
+        CHECK(call_print->data_type == &ast_type_unit, "print(...) ma typ Unit");
+        ast_node_free(prog);
+    }
+    {
+        ast_node_t *s1[] = {mk_expr_stmt(mk_call("print", mk_cond()))};
+        CHECK(run_in_main(s1, COUNT(s1)) == ERR_SEMANTIC_ARGUMENTS,
+              "print(1 < 2) (Boolean vyraz) -> chyba 5");
+
+        ast_node_t *s2[] = {mk_expr_stmt(mk_call("toStr", mk_cond()))};
+        CHECK(run_in_main(s2, COUNT(s2)) == ERR_SEMANTIC_ARGUMENTS,
+              "toStr(1 < 2) (Boolean vyraz) -> chyba 5");
+    }
+
+    /* 4. Špatný typ výrazu v argumentu -> 5, špatný typ výsledku volání v operaci -> 6 */
+    {
+        /* strLength(1 + 2) -> chyba 5 */
+        ast_node_t *s1[] = {
+            mk_expr_stmt(mk_call("strLength", mk_binop(AST_OP_ADD, mk_int(1), mk_int(2))))};
+        CHECK(run_in_main(s1, COUNT(s1)) == ERR_SEMANTIC_ARGUMENTS,
+              "strLength(1 + 2) (spatny typ vyrazu v argumentu) -> chyba 5");
+
+        /* f(g()), kde g() = "ahoj" (bez anotace) a f(a: Int) -> chyba 5 */
+        ast_node_t *body;
+        ast_node_t *prog = mk_prog_main(&body);
+        add_stmt(body, mk_expr_stmt(mk_call("f", mk_call("g", NULL))));
+        ast_node_t *f_fn = mk_func_expr(prog, "f", mk_type(AST_BUILTIN_INT, NULL), make_id("a"));
+        add_param(f_fn, "a", AST_BUILTIN_INT);
+        mk_func_expr(prog, "g", NULL, mk_str("ahoj"));
+        CHECK(run_and_free(prog) == ERR_SEMANTIC_ARGUMENTS,
+              "f(g()) s vnorene odvozenym String pro Int parametr -> chyba 5");
+
+        /* 1 + toStr(5) -> chyba 6 */
+        ast_node_t *s2[] = {
+            mk_expr_stmt(mk_binop(AST_OP_ADD, mk_int(1), mk_call("toStr", mk_int(5))))};
+        CHECK(run_in_main(s2, COUNT(s2)) == ERR_SEMANTIC_TYPE,
+              "1 + toStr(5) (spatny typ vysledku volani v operaci) -> chyba 6");
+
+        /* print(1) + 2 -> chyba 6 */
+        ast_node_t *s3[] = {
+            mk_expr_stmt(mk_binop(AST_OP_ADD, mk_call("print", mk_int(1)), mk_int(2)))};
+        CHECK(run_in_main(s3, COUNT(s3)) == ERR_SEMANTIC_TYPE,
+              "print(1) + 2 (Unit v aritmeticke operaci) -> chyba 6");
+
+        /* val x = 1 + g(), kde g() = "ahoj" (bez anotace) -> chyba 6 */
+        prog = mk_prog_main(&body);
+        add_stmt(body, mk_def(AST_VAL_DEF, "x", NULL,
+                              mk_binop(AST_OP_ADD, mk_int(1), mk_call("g", NULL))));
+        mk_func_expr(prog, "g", NULL, mk_str("ahoj"));
+        CHECK(run_and_free(prog) == ERR_SEMANTIC_TYPE,
+              "1 + g() s g bez anotace vracejici String -> chyba 6");
+    }
+
+    /* 5. Rekurze bez návratového typu přes volání ve výrazu i v argumentu -> 6 */
+    {
+        /* def f(n: Int) = 1 + f(n - 1) */
+        ast_node_t *prog = ast_node_create(1, AST_PROGRAM);
+        ast_node_t *f_fn =
+            mk_func_expr(prog, "f", NULL,
+                         mk_binop(AST_OP_ADD, mk_int(1),
+                                  mk_call("f", mk_binop(AST_OP_SUB, make_id("n"), mk_int(1)))));
+        add_param(f_fn, "n", AST_BUILTIN_INT);
+        add_main(prog);
+        CHECK(run_and_free(prog) == ERR_SEMANTIC_TYPE,
+              "rekurze bez anotace ve vyrazu (1 + f(n - 1)) -> chyba 6");
+
+        /* def f(n: Int) = print(f(n - 1)) */
+        prog = ast_node_create(1, AST_PROGRAM);
+        f_fn = mk_func_expr(
+            prog, "f", NULL,
+            mk_call("print", mk_call("f", mk_binop(AST_OP_SUB, make_id("n"), mk_int(1)))));
+        add_param(f_fn, "n", AST_BUILTIN_INT);
+        add_main(prog);
+        CHECK(run_and_free(prog) == ERR_SEMANTIC_TYPE,
+              "rekurze bez anotace v argumentu (print(f(n - 1))) -> chyba 6");
+    }
+}
+
 /* --- Hlavní spouštěcí funkce --- */
 
 int main(void)
@@ -869,6 +1007,7 @@ int main(void)
     test_if_last();
     test_main_result();
     test_call_order_and_recursion();
+    test_funexp();
 
     /* 3. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
     printf("--- Test: Zakladni pruchod stromem a data_type ---\n");
