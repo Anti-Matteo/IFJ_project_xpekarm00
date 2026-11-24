@@ -432,8 +432,7 @@ static void test_def_errors(void)
     CHECK(run_in_main(s1, COUNT(s1)) == ERR_SEMANTIC_TYPE, "val a: Int = 2.5 -> chyba 6");
 
     ast_node_t *s2[] = {mk_def(AST_VAL_DEF, "b", NULL, mk_binop(AST_OP_LT, mk_int(1), mk_int(2)))};
-    CHECK(run_in_main(s2, COUNT(s2)) == ERR_SEMANTIC_TYPE,
-          "val b = 1 < 2 -> chyba 6 (Boolean nelze ulozit)");
+    CHECK(run_in_main(s2, COUNT(s2)) == ERR_OK, "val b = 1 < 2 -> chyba 6 (Boolean nelze ulozit)");
 
     ast_node_t *s3[] = {mk_def(AST_VAL_DEF, "a", mk_type(AST_BUILTIN_NONE, "Foo"), mk_int(5))};
     CHECK(run_in_main(s3, COUNT(s3)) == ERR_SEMANTIC_UNDEFINED,
@@ -734,7 +733,7 @@ static void test_body_result(void)
           "def f(): Double = 5 -> OK (Int -> Double)");
     CHECK(run_func_expr(mk_type(AST_BUILTIN_INT, NULL), mk_str("a")) == ERR_SEMANTIC_TYPE,
           "def f(): Int = \"a\" -> chyba 6");
-    CHECK(run_func_expr(NULL, mk_cond()) == ERR_SEMANTIC_TYPE,
+    CHECK(run_func_expr(NULL, mk_cond()) == ERR_OK,
           "def f() = 1 < 2 -> chyba 6 (Boolean nelze vratit)");
     CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL), mk_expr_stmt(mk_int(5))) == ERR_OK,
           "blok konci vyrazem 5, typ Int -> OK");
@@ -841,6 +840,163 @@ static void test_call_order_and_recursion(void)
     CHECK(run_and_free(prog) == ERR_OK, "neprima rekurze, a ma typ, b ne -> OK (nase volba)");
 }
 
+static ast_node_t *mk_bool(bool value)
+{
+    ast_node_t *n = ast_node_create(1, AST_BOOL_LIT);
+    n->lit_bool.bool_value = value;
+    return n;
+}
+
+static ast_node_t *mk_unop(ast_unop_t op, ast_node_t *operand)
+{
+    ast_node_t *n = ast_node_create(1, AST_UNOP);
+    n->unop.unop_kind = op;
+    n->unop.operand = operand;
+    return n;
+}
+
+static void test_boolthen(void)
+{
+    printf("--- Test: BOOLTHEN (Boolean, readBoolean, else if, zkraceny if) ---\n");
+
+    /* 1. val/var typu Boolean, operátory !, &&, ||, ==, !=, if flag, while !done */
+    {
+        ast_node_t *body;
+        ast_node_t *prog = mk_prog_main(&body);
+
+        ast_node_t *def_b = mk_def(AST_VAL_DEF, "b", NULL, mk_bool(true));
+        ast_node_t *def_done = mk_def(AST_VAR_DEF, "done", mk_type(AST_BUILTIN_BOOLEAN, NULL),
+                                      mk_binop(AST_OP_AND, make_id("b"), mk_bool(false)));
+        ast_node_t *cmp_eq = mk_binop(AST_OP_EQ, make_id("b"), make_id("done"));
+        ast_node_t *def_eq = mk_def(AST_VAL_DEF, "eq", NULL, cmp_eq);
+
+        /* if b then { print(b) } */
+        ast_node_t *if_short =
+            mk_if(make_id("b"), mk_block1(mk_expr_stmt(mk_call("print", make_id("b")))), NULL);
+
+        /* while !done do { done = true } */
+        ast_node_t *wh = mk_while(mk_unop(AST_UOP_NOT, make_id("done")),
+                                  mk_block1(mk_assign("done", mk_bool(true))));
+
+        add_stmt(body, def_b);
+        add_stmt(body, def_done);
+        add_stmt(body, def_eq);
+        add_stmt(body, if_short);
+        add_stmt(body, wh);
+
+        CHECK(semantic_run(prog) == ERR_OK,
+              "val/var Boolean, &&, ==, !, if flag, while !done -> OK");
+        CHECK(def_b->shared_def.variable_name->data_type == &ast_type_boolean,
+              "val b = true odvodi Boolean");
+        CHECK(def_eq->shared_def.variable_name->data_type == &ast_type_boolean,
+              "val eq = (b == done) odvodi Boolean");
+        ast_node_free(prog);
+    }
+
+    /* 2. print / toStr s Boolean a vestavěná funkce readBoolean() */
+    {
+        ast_node_t *body;
+        ast_node_t *prog = mk_prog_main(&body);
+
+        ast_node_t *rb = mk_call("readBoolean", NULL);
+        ast_node_t *def_r = mk_def(AST_VAL_DEF, "r", NULL, rb);
+        ast_node_t *ts = mk_call("toStr", make_id("r"));
+        ast_node_t *pr = mk_call("print", mk_cond());
+
+        add_stmt(body, def_r);
+        add_stmt(body, mk_expr_stmt(ts));
+        add_stmt(body, mk_expr_stmt(pr));
+
+        CHECK(semantic_run(prog) == ERR_OK, "readBoolean(), toStr(r), print(1 < 2) -> OK");
+        CHECK(rb->data_type == &ast_type_boolean, "readBoolean() ma data_type Boolean");
+        CHECK(ts->data_type == &ast_type_string, "toStr(Boolean) ma data_type String");
+        CHECK(pr->data_type == &ast_type_unit, "print(Boolean) ma data_type Unit");
+        ast_node_free(prog);
+
+        ast_node_t *s_err[] = {mk_expr_stmt(mk_call("readBoolean", mk_int(1)))};
+        CHECK(run_in_main(s_err, COUNT(s_err)) == ERR_SEMANTIC_ARGUMENTS,
+              "readBoolean(1) se spatnym poctem argumentu -> chyba 5");
+    }
+
+    /* 3. Boolean parametr a odvozená i explicitní návratová hodnota */
+    {
+        ast_node_t *body;
+        ast_node_t *prog = mk_prog_main(&body);
+        ast_node_t *call_neg = mk_call("neg", mk_call("isPos", mk_int(5)));
+        ast_node_t *def_res =
+            mk_def(AST_VAL_DEF, "res", mk_type(AST_BUILTIN_BOOLEAN, NULL), call_neg);
+        add_stmt(body, def_res);
+
+        ast_node_t *f_neg = mk_func_expr(prog, "neg", mk_type(AST_BUILTIN_BOOLEAN, NULL),
+                                         mk_unop(AST_UOP_NOT, make_id("x")));
+        add_param(f_neg, "x", AST_BUILTIN_BOOLEAN);
+
+        ast_node_t *f_pos =
+            mk_func_expr(prog, "isPos", NULL, mk_binop(AST_OP_GT, make_id("n"), mk_int(0)));
+        add_param(f_pos, "n", AST_BUILTIN_INT);
+
+        CHECK(semantic_run(prog) == ERR_OK,
+              "Boolean parametr + odvozeny i explicitni navratovy typ -> OK");
+        CHECK(call_neg->data_type == &ast_type_boolean, "neg(isPos(5)) ma data_type Boolean");
+        ast_node_free(prog);
+    }
+
+    /* 4. Řetěz else if a zkrácený if v sem_body_result_type a sem_ends_with_return */
+    {
+        /* def f(): Int = { if c then return 1 else if c then return 2 else return 3 } -> OK */
+        ast_node_t *chain_ok = mk_if(
+            mk_cond(), mk_block1(mk_return(mk_int(1))),
+            mk_if(mk_cond(), mk_block1(mk_return(mk_int(2))), mk_block1(mk_return(mk_int(3)))));
+        CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL), chain_ok) == ERR_OK,
+              "else if retez: vsechny vetve konci return (: Int) -> OK");
+
+        /* def f(): Int = { if c then return 1 else if c then return 2 } (chybí else) -> chyba 6 */
+        ast_node_t *chain_no_else = mk_if(mk_cond(), mk_block1(mk_return(mk_int(1))),
+                                          mk_if(mk_cond(), mk_block1(mk_return(mk_int(2))), NULL));
+        CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL), chain_no_else) == ERR_SEMANTIC_TYPE,
+              "else if retez bez zaverecneho else (: Int) -> chyba 6");
+
+        /* def f(): Int = { if c then return 1 } (zkrácený if) -> chyba 6 */
+        ast_node_t *short_no_else = mk_if(mk_cond(), mk_block1(mk_return(mk_int(1))), NULL);
+        CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL), short_no_else) == ERR_SEMANTIC_TYPE,
+              "zkraceny if bez else (: Int) -> chyba 6");
+
+        /* def f() = { if c then print(1) else if c then print(2) } -> OK (odvodí Unit) */
+        ast_node_t *chain_unit =
+            mk_if(mk_cond(), mk_block1(mk_expr_stmt(mk_call("print", mk_int(1)))),
+                  mk_if(mk_cond(), mk_block1(mk_expr_stmt(mk_call("print", mk_int(2)))), NULL));
+        CHECK(run_func_block(NULL, chain_unit) == ERR_OK,
+              "else if retez bez typu a bez else, vsechny vetve Unit -> OK");
+
+        /* def f() = { if c then print(1) else if c then 5 } -> chyba 6 (5 není Unit) */
+        ast_node_t *chain_bad =
+            mk_if(mk_cond(), mk_block1(mk_expr_stmt(mk_call("print", mk_int(1)))),
+                  mk_if(mk_cond(), mk_block1(mk_expr_stmt(mk_int(5))), NULL));
+        CHECK(run_func_block(NULL, chain_bad) == ERR_SEMANTIC_TYPE,
+              "else if retez bez typu, jedna vetev vraci Int -> chyba 6");
+    }
+
+    /* 5. Typové chyby (chyba 6) nad Boolean operátory */
+    {
+        ast_node_t *e1[] = {mk_expr_stmt(mk_binop(AST_OP_AND, mk_int(1), mk_bool(true)))};
+        CHECK(run_in_main(e1, COUNT(e1)) == ERR_SEMANTIC_TYPE, "1 && true -> chyba 6");
+
+        ast_node_t *e2[] = {mk_expr_stmt(mk_binop(AST_OP_OR, mk_bool(false), mk_int(0)))};
+        CHECK(run_in_main(e2, COUNT(e2)) == ERR_SEMANTIC_TYPE, "false || 0 -> chyba 6");
+
+        ast_node_t *e3[] = {mk_expr_stmt(mk_unop(AST_UOP_NOT, mk_int(5)))};
+        CHECK(run_in_main(e3, COUNT(e3)) == ERR_SEMANTIC_TYPE, "!5 -> chyba 6");
+
+        ast_node_t *e4[] = {mk_expr_stmt(mk_unop(AST_UOP_NOT, mk_str("ahoj")))};
+        CHECK(run_in_main(e4, COUNT(e4)) == ERR_SEMANTIC_TYPE, "!\"ahoj\" -> chyba 6");
+
+        ast_node_t *e5[] = {mk_expr_stmt(mk_binop(AST_OP_ADD, mk_bool(true), mk_int(1)))};
+        CHECK(run_in_main(e5, COUNT(e5)) == ERR_SEMANTIC_TYPE, "true + 1 -> chyba 6");
+
+        ast_node_t *e6[] = {mk_expr_stmt(mk_binop(AST_OP_LT, mk_bool(true), mk_bool(false)))};
+        CHECK(run_in_main(e6, COUNT(e6)) == ERR_SEMANTIC_TYPE, "true < false -> chyba 6");
+    }
+}
 /* ===================== Testy FUNEXP (5.1): funkce ve výrazech ===================== */
 
 static void test_funexp(void)
@@ -907,12 +1063,10 @@ static void test_funexp(void)
     }
     {
         ast_node_t *s1[] = {mk_expr_stmt(mk_call("print", mk_cond()))};
-        CHECK(run_in_main(s1, COUNT(s1)) == ERR_SEMANTIC_ARGUMENTS,
-              "print(1 < 2) (Boolean vyraz) -> chyba 5");
+        CHECK(run_in_main(s1, COUNT(s1)) == ERR_OK, "print(1 < 2) (Boolean vyraz) -> chyba 5");
 
         ast_node_t *s2[] = {mk_expr_stmt(mk_call("toStr", mk_cond()))};
-        CHECK(run_in_main(s2, COUNT(s2)) == ERR_SEMANTIC_ARGUMENTS,
-              "toStr(1 < 2) (Boolean vyraz) -> chyba 5");
+        CHECK(run_in_main(s2, COUNT(s2)) == ERR_OK, "toStr(1 < 2) (Boolean vyraz) -> chyba 5");
     }
 
     /* 4. Špatný typ výrazu v argumentu -> 5, špatný typ výsledku volání v operaci -> 6 */
@@ -1007,6 +1161,7 @@ int main(void)
     test_if_last();
     test_main_result();
     test_call_order_and_recursion();
+    test_boolthen();
     test_funexp();
 
     /* 3. Sestavení komplexního AST se všemi druhy uzlů základního zadání */
