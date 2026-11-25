@@ -23,11 +23,13 @@
  */
 typedef enum
 {
-    PS_UN,   /**< unární + a - */
+    PS_UN,   /**< unární +, - a ! */
     PS_MUL,  /**< * a / */
     PS_ADD,  /**< binární + a - */
     PS_REL,  /**< <, <=, >, >= */
     PS_EQ,   /**< ==, != */
+    PS_AND,  /**< && */
+    PS_OR,   /**< || */
     PS_LPAR, /**< ( */
     PS_RPAR, /**< ) */
     PS_ID,   /**< literál nebo identifikátor */
@@ -261,6 +263,7 @@ static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth, boo
     case TOK_INT:
     case TOK_DOUBLE:
     case TOK_STRING:
+    case TOK_BOOL:
         return PS_ID;
     case TOK_STAR:
     case TOK_SLASH:
@@ -280,6 +283,12 @@ static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth, boo
     case TOK_EQ:
     case TOK_NEQ:
         return PS_EQ;
+    case TOK_NOT:
+        return PS_UN;
+    case TOK_AND:
+        return PS_AND;
+    case TOK_OR:
+        return PS_OR;
     case TOK_LPAR:
         return PS_LPAR;
     case TOK_RPAR:
@@ -308,16 +317,18 @@ typedef enum
  * sloupec je vstupní symbol.
  */
 static const prec_rel_t prec_table[PS_COUNT][PS_COUNT] = {
-    /*          un     *,/    +,-    rel    eq     (      )      id     $ */
-    /* un  */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* *,/ */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* +,- */ {PR_LT, PR_LT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* rel */ {PR_LT, PR_LT, PR_LT, PR_NO, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* eq  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* (   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_EQ, PR_LT, PR_NO},
-    /* )   */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
-    /* id  */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
-    /* $   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_OK},
+    /*          un     *,/    +,-    rel    eq     &&     ||     (      )      id     $ */
+    /* un  */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* *,/ */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* +,- */ {PR_LT, PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* rel */ {PR_LT, PR_LT, PR_LT, PR_NO, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* eq  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* &&  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* ||  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* (   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_EQ, PR_LT, PR_NO},
+    /* )   */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
+    /* id  */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
+    /* $   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_OK},
 };
 
 /**
@@ -327,7 +338,7 @@ static const prec_rel_t prec_table[PS_COUNT][PS_COUNT] = {
  * alokace zůstane token beze změny.
  *
  * @param p Parser, token musí být aktuální token v bufferu (nesmí být NULL).
- * @param tok Aktuální token typu TOK_ID, TOK_INT, TOK_DOUBLE nebo TOK_STRING.
+ * @param tok Aktuální token typu TOK_ID, TOK_INT, TOK_DOUBLE, TOK_BOOL nebo TOK_STRING.
  * @param out Výstup, při chybě NULL. Při úspěchu list patří volajícímu.
  * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace nebo když
  *         token řetězec nemá.
@@ -352,6 +363,9 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
     case TOK_STRING:
         kind = AST_STR_LIT;
         break;
+    case TOK_BOOL:
+        kind = AST_BOOL_LIT;
+        break;
     default:
         assert(tok->type == TOK_ID);
         break;
@@ -370,6 +384,10 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
     else if (kind == AST_DOUBLE_LIT)
     {
         node->lit_double.double_num = tok->value.double_value;
+    }
+    else if (kind == AST_BOOL_LIT)
+    {
+        node->lit_bool.bool_value = tok->value.bool_value;
     }
     else
     {
@@ -544,6 +562,10 @@ static ast_binop_t binop_of(token_type t)
         return AST_OP_EQ;
     case TOK_NEQ:
         return AST_OP_NEQ;
+    case TOK_AND:
+        return AST_OP_AND;
+    case TOK_OR:
+        return AST_OP_OR;
     default:
         assert(false && "token není binární operátor");
         return AST_OP_ADD;
@@ -585,7 +607,8 @@ static bool is_term(const stack_item_t *it, prec_sym_t sym)
 /** @brief Je položka terminál binárního operátoru? */
 static bool is_binary_op(const stack_item_t *it)
 {
-    return is_term(it, PS_MUL) || is_term(it, PS_ADD) || is_term(it, PS_REL) || is_term(it, PS_EQ);
+    return is_term(it, PS_MUL) || is_term(it, PS_ADD) || is_term(it, PS_REL) ||
+           is_term(it, PS_EQ) || is_term(it, PS_AND) || is_term(it, PS_OR);
 }
 
 /** @brief Vytvoří uzel unárního operátoru. Při chybě ERR_INTERNAL a *out zůstává NULL. */
@@ -601,6 +624,10 @@ static int make_unop(const stack_item_t *op, const stack_item_t *operand, ast_no
     if (op->tok == TOK_MINUS)
     {
         node->unop.unop_kind = AST_UOP_NEG;
+    }
+    else if (op->tok == TOK_NOT)
+    {
+        node->unop.unop_kind = AST_UOP_NOT;
     }
     else
     {
