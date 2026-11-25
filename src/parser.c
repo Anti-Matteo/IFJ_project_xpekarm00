@@ -218,7 +218,7 @@ static int parse_condition(parser_t *parser, ast_node_t **out_condition)
     {
         return ERR_SYNTAX;
     }
-    rc = parse_expr(parser, out_condition);
+    rc = parse_expr(parser, out_condition, false);
     if (rc != ERR_OK)
     {
         return rc;
@@ -741,7 +741,7 @@ static int parse_expr_or_call(parser_t *parser, ast_node_t **out_expr)
         }
     }
 
-    return parse_expr(parser, out_expr);
+    return parse_expr(parser, out_expr, false);
 
 error:
     ast_node_free(ast_node_call);

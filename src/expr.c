@@ -241,14 +241,16 @@ static bool stack_insert_mark(expr_stack_t *st, size_t after)
  * @param tok Token (nesmí být NULL).
  * @param prev Třída předchozího vstupního symbolu, `PS_END` před prvním.
  * @param depth Počet dosud otevřených závorek ve výrazu.
+ * @param in_parens true, pokud výraz leží uvnitř závorek volání. Konec řádku
+ * pak výraz neukončuje, párovost `)` se řídí jen `depth`.
  * @return Třída symbolu, tedy sloupec tabulky.
  */
-static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
+static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth, bool in_parens)
 {
     assert(tok != NULL);
     assert(depth >= 0);
 
-    if (prev != PS_END && depth == 0 && tok->had_newline)
+    if (prev != PS_END && depth == 0 && !in_parens && tok->had_newline)
     {
         return PS_END;
     }
@@ -732,10 +734,11 @@ static int reduce(expr_stack_t *st)
  * @param p Parser, ze kterého se čtou tokeny.
  * @param out_expr Výstup: při úspěchu kořen podstromu výrazu, který patří volajícímu. Při chybě
  * je NULL a rozpracovaný podstrom funkce sama uvolní.
+ * @param in_parens true, pokud výraz leží uvnitř závorek volání.
  * @return ERR_OK při úspěchu, ERR_LEXICAL při lexikální chybě ze scanneru, ERR_SYNTAX při chybné
  * syntaxi výrazu včetně prázdného výrazu, ERR_INTERNAL při selhání alokace.
  */
-int parse_expr(parser_t *p, ast_node_t **out_expr)
+int parse_expr(parser_t *p, ast_node_t **out_expr, bool in_parens)
 {
     assert(p != NULL);
     assert(out_expr != NULL);
@@ -762,7 +765,7 @@ int parse_expr(parser_t *p, ast_node_t **out_expr)
             continue; /* podmínka smyčky skončí, rc nese chybu */
         }
 
-        prec_sym_t in = token_to_sym(&tok, prev, depth);
+        prec_sym_t in = token_to_sym(&tok, prev, depth, in_parens);
         prec_sym_t top = st.items[stack_top_term(&st)].sym;
         prec_rel_t rel = prec_table[top][in];
 
