@@ -290,7 +290,7 @@ static int parse_src(const char *src, ast_node_t **out, token_type *next)
 
     parser_t p;
     tok_buffer_init(&p.tb, f);
-    int rc = parse_expr(&p, out);
+    int rc = parse_expr(&p, out, false);
     if (rc == ERR_OK && next != NULL)
     {
         token tok;
@@ -503,6 +503,18 @@ static void test_call_newline_in_args(void)
     args = check_call(e, "f", 1);
     check_int(args->data_items[0], 1);
     ast_node_free(e);
+
+    /* AI: Claude (Sonnet 5.5), prompt: "napis to ty" */
+    e = parse_ok("f(g(a +\n b))"); /* vnořené volání, vnitřní parse_args předá true */
+    ast_node_free(e);
+
+    e = parse_ok("f((a +\n b))"); /* závorky uvnitř volání */
+    ast_node_free(e);
+
+    e = parse_ok("f(1,\n 2)"); /* druhý argument na novém řádku */
+    ast_node_free(e);
+
+    parse_fail("f(a\n b)", ERR_SYNTAX); /* bez čárky musí zůstat chyba */
 }
 
 int main(void)
