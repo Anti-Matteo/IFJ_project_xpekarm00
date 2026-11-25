@@ -309,6 +309,10 @@ static ast_node_t *parse_ok(const char *src)
 {
     ast_node_t *out = NULL;
     int rc = parse_src(src, &out, NULL);
+    if (rc != ERR_OK)
+    {
+        fprintf(stderr, "parse_ok selhalo (rc=%d) pro vstup: %s\n", rc, src);
+    }
     assert(rc == ERR_OK);
     assert(out != NULL);
     (void)rc;
@@ -320,6 +324,11 @@ static void parse_fail(const char *src, int expected)
 {
     ast_node_t *out = (ast_node_t *)0x1;
     int rc = parse_src(src, &out, NULL);
+    if (rc != expected || out != NULL)
+    {
+        fprintf(stderr, "parse_fail: pro vstup \"%s\" čekáno rc=%d, dostal jsem rc=%d, out=%s\n",
+                src, expected, rc, out == NULL ? "NULL" : "není NULL");
+    }
     assert(rc == expected);
     assert(out == NULL);
     (void)rc;
@@ -470,6 +479,32 @@ static void test_calls(void)
     test_call_errors();
 }
 
+/* AI: Claude (Sonnet 5.5), prompt: "uprav ty ty testy" */
+static void test_call_newline_in_args(void)
+{
+    /* Konec řádku uvnitř závorek je jen bílý znak (spec 1.2). Druhý řádek je
+     * odsazený o jednu mezeru, protože scanner zatím neodsazený řádek v závorkách odmítá. */
+    ast_node_t *e = parse_ok("(a +\n b)"); /* obyčejné závorky */
+    assert(e->kind == AST_BINOP);
+    ast_node_free(e);
+
+    e = parse_ok(
+        "f(a +\n b)"); /* závorky volání: tady se projeví depth = 0 ve vnořeném parse_expr */
+    const ast_node_array_t *args = check_call(e, "f", 1);
+    assert(args->data_items[0]->kind == AST_BINOP);
+    ast_node_free(e);
+
+    e = parse_ok("f(a\n + b)");
+    args = check_call(e, "f", 1);
+    assert(args->data_items[0]->kind == AST_BINOP);
+    ast_node_free(e);
+
+    e = parse_ok("f(\n 1)");
+    args = check_call(e, "f", 1);
+    check_int(args->data_items[0], 1);
+    ast_node_free(e);
+}
+
 int main(void)
 {
     test_stack_init_free();
@@ -483,6 +518,7 @@ int main(void)
     test_reduce_invalid_handle();
     test_reduce_invalid_handle();
     test_calls();
+    test_call_newline_in_args();
 
     puts("test_expr_internal: OK");
     return 0;
