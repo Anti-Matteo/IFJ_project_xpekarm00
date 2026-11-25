@@ -268,6 +268,255 @@ static void test_reduce_invalid_handle(void)
     stack_free(&st);
 }
 
+/* AI: Claude (Sonnet 5.5), prompt: "testy muzes napsat klidne ty" */
+
+/* --- Testy volání funkcí ve výrazech --- */
+
+/**
+ * @brief Rozparsuje výraz ze zdrojového textu.
+ *
+ * @param src Zdrojový text výrazu.
+ * @param out Výstup parse_expr.
+ * @param next Pokud není NULL a parsování uspělo, uloží se sem typ prvního
+ * nezkonzumovaného tokenu.
+ * @return Návratový kód parse_expr.
+ */
+static int parse_src(const char *src, ast_node_t **out, token_type *next)
+{
+    FILE *f = tmpfile();
+    assert(f != NULL);
+    fputs(src, f);
+    rewind(f);
+
+    parser_t p;
+    tok_buffer_init(&p.tb, f);
+    int rc = parse_expr(&p, out, false);
+    if (rc == ERR_OK && next != NULL)
+    {
+        token tok;
+        int prc = tok_buffer_peek(0, &p.tb, &tok);
+        assert(prc == ERR_OK);
+        (void)prc;
+        *next = tok.type;
+    }
+    tok_buffer_destroy(&p.tb);
+    fclose(f);
+    return rc;
+}
+
+/** @brief Rozparsuje výraz, který musí uspět. Volající strom uvolní. */
+static ast_node_t *parse_ok(const char *src)
+{
+    ast_node_t *out = NULL;
+    int rc = parse_src(src, &out, NULL);
+    if (rc != ERR_OK)
+    {
+        fprintf(stderr, "parse_ok selhalo (rc=%d) pro vstup: %s\n", rc, src);
+    }
+    assert(rc == ERR_OK);
+    assert(out != NULL);
+    (void)rc;
+    return out;
+}
+
+/** @brief Rozparsuje výraz, který musí selhat daným kódem a nechat out == NULL. */
+static void parse_fail(const char *src, int expected)
+{
+    ast_node_t *out = (ast_node_t *)0x1;
+    int rc = parse_src(src, &out, NULL);
+    if (rc != expected || out != NULL)
+    {
+        fprintf(stderr, "parse_fail: pro vstup \"%s\" čekáno rc=%d, dostal jsem rc=%d, out=%s\n",
+                src, expected, rc, out == NULL ? "NULL" : "není NULL");
+    }
+    assert(rc == expected);
+    assert(out == NULL);
+    (void)rc;
+    (void)expected;
+}
+
+static void check_id(const ast_node_t *n, const char *name)
+{
+    assert(n != NULL && n->kind == AST_ID);
+    assert(strcmp(n->id.name, name) == 0);
+}
+
+static void check_int(const ast_node_t *n, int64_t value)
+{
+    assert(n != NULL && n->kind == AST_INT_LIT);
+    assert(n->lit_int.int_num == value);
+}
+
+/** @brief Ověří volání `name` s jedním seznamem o `argc` argumentech a vrátí ten seznam. */
+static const ast_node_array_t *check_call(const ast_node_t *n, const char *name, size_t argc)
+{
+    assert(n != NULL && n->kind == AST_CALL);
+    check_id(n->call.called_expression, name);
+    assert(n->call.args_array.node_count == 1);
+    const ast_node_t *list = n->call.args_array.data_items[0];
+    assert(list != NULL && list->kind == AST_ARGS_PARAMS_ARRAY);
+    const ast_node_array_t *args = &list->params_args_array.list_array;
+    assert(args->node_count == argc);
+    (void)argc;
+    return args;
+}
+
+static void test_call_simple(void)
+{
+    ast_node_t *e = parse_ok("f(x)");
+    const ast_node_array_t *args = check_call(e, "f", 1);
+    check_id(args->data_items[0], "x");
+    ast_node_free(e);
+
+    e = parse_ok("f()");
+    check_call(e, "f", 0);
+    ast_node_free(e);
+}
+
+static void test_call_in_operators(void)
+{
+    ast_node_t *e = parse_ok("2 * f(x)");
+    assert(e->kind == AST_BINOP && e->binop.binop_operator == AST_OP_MUL);
+    check_int(e->binop.left_operand, 2);
+    check_call(e->binop.right_operand, "f", 1);
+    ast_node_free(e);
+
+    e = parse_ok("f(x) * 2");
+    assert(e->kind == AST_BINOP && e->binop.binop_operator == AST_OP_MUL);
+    check_call(e->binop.left_operand, "f", 1);
+    check_int(e->binop.right_operand, 2);
+    ast_node_free(e);
+
+    e = parse_ok("f(x) - 1"); /* binární odčítání, ne unární minus */
+    assert(e->kind == AST_BINOP && e->binop.binop_operator == AST_OP_SUB);
+    check_call(e->binop.left_operand, "f", 1);
+    check_int(e->binop.right_operand, 1);
+    ast_node_free(e);
+
+    e = parse_ok("1 + f(x)"); /* volání na konci výrazu */
+    assert(e->kind == AST_BINOP && e->binop.binop_operator == AST_OP_ADD);
+    check_int(e->binop.left_operand, 1);
+    check_call(e->binop.right_operand, "f", 1);
+    ast_node_free(e);
+
+    e = parse_ok("f(1) + g(2)");
+    assert(e->kind == AST_BINOP && e->binop.binop_operator == AST_OP_ADD);
+    check_call(e->binop.left_operand, "f", 1);
+    check_call(e->binop.right_operand, "g", 1);
+    ast_node_free(e);
+}
+
+static void test_call_unary_and_parens(void)
+{
+    ast_node_t *e = parse_ok("-f(x)");
+    assert(e->kind == AST_UNOP && e->unop.unop_kind == AST_UOP_NEG);
+    check_call(e->unop.operand, "f", 1);
+    ast_node_free(e);
+
+    e = parse_ok("(f(x))"); /* závorky zmizí, zůstane jen volání */
+    check_call(e, "f", 1);
+    ast_node_free(e);
+}
+
+static void test_call_nested_and_args(void)
+{
+    ast_node_t *e = parse_ok("f(g(h(1)))");
+    const ast_node_array_t *a1 = check_call(e, "f", 1);
+    const ast_node_array_t *a2 = check_call(a1->data_items[0], "g", 1);
+    const ast_node_array_t *a3 = check_call(a2->data_items[0], "h", 1);
+    check_int(a3->data_items[0], 1);
+    ast_node_free(e);
+
+    e = parse_ok("f(a, b + 1)");
+    const ast_node_array_t *args = check_call(e, "f", 2);
+    check_id(args->data_items[0], "a");
+    const ast_node_t *sum = args->data_items[1];
+    assert(sum->kind == AST_BINOP && sum->binop.binop_operator == AST_OP_ADD);
+    check_id(sum->binop.left_operand, "b");
+    check_int(sum->binop.right_operand, 1);
+    ast_node_free(e);
+}
+
+static void test_call_newline_rules(void)
+{
+    token_type next = TOK_EOF;
+
+    /* ID na novém řádku je už další příkaz, výraz končí u `a`. */
+    ast_node_t *e = NULL;
+    int rc = parse_src("a\nf(x)", &e, &next);
+    assert(rc == ERR_OK);
+    check_id(e, "a");
+    assert(next == TOK_ID);
+    ast_node_free(e);
+
+    /* `(` na novém řádku za ID není volání. */
+    e = NULL;
+    rc = parse_src("f\n(x)", &e, &next);
+    assert(rc == ERR_OK);
+    check_id(e, "f");
+    assert(next == TOK_LPAR);
+    ast_node_free(e);
+    (void)rc;
+}
+
+static void test_call_errors(void)
+{
+    parse_fail("1 f(x)", ERR_SYNTAX);
+    parse_fail("f(x) g(y)", ERR_SYNTAX);
+    parse_fail("f(1 +", ERR_SYNTAX);    /* chyba uvnitř argumentů */
+    parse_fail("f(1, 2", ERR_SYNTAX);   /* chybí ')' */
+    parse_fail("f(\"abc", ERR_LEXICAL); /* lexikální chyba uvnitř argumentů */
+    parse_fail("x $", ERR_LEXICAL);     /* lexikální chyba v peek(1) za ID */
+}
+
+static void test_calls(void)
+{
+    test_call_simple();
+    test_call_in_operators();
+    test_call_unary_and_parens();
+    test_call_nested_and_args();
+    test_call_newline_rules();
+    test_call_errors();
+}
+
+/* AI: Claude (Sonnet 5.5), prompt: "uprav ty ty testy" */
+static void test_call_newline_in_args(void)
+{
+    /* Konec řádku uvnitř závorek je jen bílý znak (spec 1.2). Druhý řádek je
+     * odsazený o jednu mezeru, protože scanner zatím neodsazený řádek v závorkách odmítá. */
+    ast_node_t *e = parse_ok("(a +\n b)"); /* obyčejné závorky */
+    assert(e->kind == AST_BINOP);
+    ast_node_free(e);
+
+    e = parse_ok(
+        "f(a +\n b)"); /* závorky volání: tady se projeví depth = 0 ve vnořeném parse_expr */
+    const ast_node_array_t *args = check_call(e, "f", 1);
+    assert(args->data_items[0]->kind == AST_BINOP);
+    ast_node_free(e);
+
+    e = parse_ok("f(a\n + b)");
+    args = check_call(e, "f", 1);
+    assert(args->data_items[0]->kind == AST_BINOP);
+    ast_node_free(e);
+
+    e = parse_ok("f(\n 1)");
+    args = check_call(e, "f", 1);
+    check_int(args->data_items[0], 1);
+    ast_node_free(e);
+
+    /* AI: Claude (Sonnet 5.5), prompt: "napis to ty" */
+    e = parse_ok("f(g(a +\n b))"); /* vnořené volání, vnitřní parse_args předá true */
+    ast_node_free(e);
+
+    e = parse_ok("f((a +\n b))"); /* závorky uvnitř volání */
+    ast_node_free(e);
+
+    e = parse_ok("f(1,\n 2)"); /* druhý argument na novém řádku */
+    ast_node_free(e);
+
+    parse_fail("f(a\n b)", ERR_SYNTAX); /* bez čárky musí zůstat chyba */
+}
+
 int main(void)
 {
     test_stack_init_free();
@@ -279,6 +528,9 @@ int main(void)
     test_reduce_add();
     test_reduce_keeps_lower_handle();
     test_reduce_invalid_handle();
+    test_reduce_invalid_handle();
+    test_calls();
+    test_call_newline_in_args();
 
     puts("test_expr_internal: OK");
     return 0;

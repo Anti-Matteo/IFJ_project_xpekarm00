@@ -47,8 +47,8 @@ typedef enum
  * @brief Položka zásobníku.
  *
  * Vlastnictví: node je neNULL jen u ITEM_NODE a u terminálu PS_ID (list AST
- * vytvořený při shiftu). Uzel patří zásobníku, dokud ho nevezme stack_pop,
- * nebo dokud ho neuvolní stack_free.
+ * nebo volání funkce, vytvořené při shiftu). Uzel patří zásobníku, dokud ho
+ * nevezme stack_pop, nebo dokud ho neuvolní stack_free.
  */
 typedef struct
 {
@@ -56,7 +56,7 @@ typedef struct
     prec_sym_t sym;   /**< jen ITEM_TERM: třída v tabulce */
     token_type tok;   /**< jen ITEM_TERM: původní token operátoru */
     int row;          /**< jen ITEM_TERM: řádek tokenu */
-    ast_node_t *node; /**< ITEM_NODE: podstrom, ITEM_TERM typu PS_ID: list */
+    ast_node_t *node; /**< ITEM_NODE: podstrom, ITEM_TERM typu PS_ID: list nebo volání */
 } stack_item_t;
 
 /**
@@ -241,14 +241,16 @@ static bool stack_insert_mark(expr_stack_t *st, size_t after)
  * @param tok Token (nesmí být NULL).
  * @param prev Třída předchozího vstupního symbolu, `PS_END` před prvním.
  * @param depth Počet dosud otevřených závorek ve výrazu.
+ * @param in_parens true, pokud výraz leží uvnitř závorek volání. Konec řádku
+ * pak výraz neukončuje, párovost `)` se řídí jen `depth`.
  * @return Třída symbolu, tedy sloupec tabulky.
  */
-static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
+static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth, bool in_parens)
 {
     assert(tok != NULL);
     assert(depth >= 0);
 
-    if (prev != PS_END && depth == 0 && tok->had_newline)
+    if (prev != PS_END && depth == 0 && !in_parens && tok->had_newline)
     {
         return PS_END;
     }
@@ -392,6 +394,64 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
 }
 
 /**
+ * @brief Zpracuje volání funkce `id(args)` a vrátí uzel AST_CALL.
+ *
+ * @param p Parser, ze kterého se čtou tokeny (nesmí být NULL).
+ * @param out_node Výstup: uzel AST_CALL, při chybě NULL (nesmí být NULL).
+ * @return ERR_OK při úspěchu, ERR_SYNTAX nebo ERR_LEXICAL z parse_args,
+ * ERR_INTERNAL při selhání alokace.
+ */
+static int parse_call(parser_t *p, ast_node_t **out_node)
+{
+    assert(p != NULL);
+    assert(out_node != NULL);
+
+    *out_node = NULL;
+
+    token tok;
+    int rc = tok_buffer_peek(0, &p->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    assert(tok.type == TOK_ID);
+
+    ast_node_t *id = NULL;
+    rc = make_leaf(p, &tok, &id);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    tok_buffer_consume(&p->tb);
+
+    ast_node_t *call = ast_node_create(tok.line, AST_CALL);
+    if (call == NULL)
+    {
+        ast_node_free(id);
+        return ERR_INTERNAL;
+    }
+    call->call.called_expression = id;
+
+    ast_node_t *args = NULL;
+    rc = parse_args(p, &args);
+    if (rc != ERR_OK)
+    {
+        ast_node_free(call);
+        return rc;
+    }
+
+    if (!ast_node_array_add(&call->call.args_array, args))
+    {
+        ast_node_free(args);
+        ast_node_free(call);
+        return ERR_INTERNAL;
+    }
+
+    *out_node = call;
+    return ERR_OK;
+}
+
+/**
  * @brief Uloží aktuální token na zásobník a zkonzumuje ho.
  *
  * Při chybě je zásobník v neurčitém stavu a řetězec z tokenu už může být převzatý.
@@ -402,20 +462,33 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
  * @param tok Aktuální token (nesmí být NULL).
  * @param sym Třída tokenu z token_to_sym (nesmí být `PS_END`).
  * @param with_mark true při relaci `<`, false při `=`.
- * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace.
+ * @param is_call true, pokud je token ID začátkem volání funkce (sym == PS_ID).
+ * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace, u volání i
+ * ERR_SYNTAX nebo ERR_LEXICAL z parse_args.
  */
-static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym, bool with_mark)
+static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym, bool with_mark,
+                 bool is_call)
 {
     assert(p != NULL);
     assert(st != NULL);
     assert(tok != NULL);
     assert(sym < PS_END);
+    assert(!is_call || sym == PS_ID);
 
     stack_item_t item = {.kind = ITEM_TERM, .sym = sym, .tok = tok->type, .row = tok->line};
 
     if (sym == PS_ID)
     {
-        int rc = make_leaf(p, tok, &item.node);
+        int rc;
+        if (is_call)
+        {
+            rc = parse_call(p, &item.node);
+        }
+        else
+        {
+            rc = make_leaf(p, tok, &item.node);
+        }
+
         if (rc != ERR_OK)
         {
             return rc;
@@ -434,7 +507,10 @@ static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym
         return ERR_INTERNAL;
     }
 
-    tok_buffer_consume(&p->tb);
+    if (!is_call)
+    {
+        tok_buffer_consume(&p->tb);
+    }
     return ERR_OK;
 }
 
@@ -658,10 +734,11 @@ static int reduce(expr_stack_t *st)
  * @param p Parser, ze kterého se čtou tokeny.
  * @param out_expr Výstup: při úspěchu kořen podstromu výrazu, který patří volajícímu. Při chybě
  * je NULL a rozpracovaný podstrom funkce sama uvolní.
+ * @param in_parens true, pokud výraz leží uvnitř závorek volání.
  * @return ERR_OK při úspěchu, ERR_LEXICAL při lexikální chybě ze scanneru, ERR_SYNTAX při chybné
  * syntaxi výrazu včetně prázdného výrazu, ERR_INTERNAL při selhání alokace.
  */
-int parse_expr(parser_t *p, ast_node_t **out_expr)
+int parse_expr(parser_t *p, ast_node_t **out_expr, bool in_parens)
 {
     assert(p != NULL);
     assert(out_expr != NULL);
@@ -688,13 +765,26 @@ int parse_expr(parser_t *p, ast_node_t **out_expr)
             continue; /* podmínka smyčky skončí, rc nese chybu */
         }
 
-        prec_sym_t in = token_to_sym(&tok, prev, depth);
+        prec_sym_t in = token_to_sym(&tok, prev, depth, in_parens);
         prec_sym_t top = st.items[stack_top_term(&st)].sym;
         prec_rel_t rel = prec_table[top][in];
 
+        bool is_call = false;
+        if (rel == PR_LT && in == PS_ID && tok.type == TOK_ID)
+        {
+            token next;
+            rc = tok_buffer_peek(1, &p->tb, &next);
+            if (rc != ERR_OK)
+            {
+                continue; /* podmínka smyčky skončí, rc nese chybu */
+            }
+            is_call = next.type == TOK_LPAR && !next.had_newline;
+        }
+
         if (rel == PR_LT || rel == PR_EQ)
         {
-            rc = shift(p, &st, &tok, in, rel == PR_LT);
+            rc = shift(p, &st, &tok, in, rel == PR_LT, is_call);
+
             if (rc == ERR_OK)
             {
                 prev = in;
