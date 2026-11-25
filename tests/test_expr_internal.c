@@ -517,6 +517,156 @@ static void test_call_newline_in_args(void)
     parse_fail("f(a\n b)", ERR_SYNTAX); /* bez čárky musí zůstat chyba */
 }
 
+/* AI: Claude (Sonnet 5.5), prompt: "testy muzes psat i ty" */
+
+/* --- Testy logických operátorů a literálů true/false --- */
+
+static void check_bool(const ast_node_t *n, bool value)
+{
+    assert(n != NULL && n->kind == AST_BOOL_LIT);
+    assert(n->lit_bool.bool_value == value);
+    (void)value;
+}
+
+/** @brief Ověří unární operátor daného druhu a vrátí jeho operand. */
+static const ast_node_t *check_unop(const ast_node_t *n, ast_unop_t kind)
+{
+    assert(n != NULL && n->kind == AST_UNOP);
+    assert(n->unop.unop_kind == kind);
+    (void)kind;
+    return n->unop.operand;
+}
+
+/** @brief Ověří, že uzel je binární operace daného operátoru. */
+static void check_binop(const ast_node_t *n, ast_binop_t op)
+{
+    assert(n != NULL && n->kind == AST_BINOP);
+    assert(n->binop.binop_operator == op);
+    (void)op;
+}
+
+static void test_bool_literals(void)
+{
+    ast_node_t *e = parse_ok("true");
+    check_bool(e, true);
+    ast_node_free(e);
+
+    e = parse_ok("false"); /* hlídá, že se hodnota čte z bool_value */
+    check_bool(e, false);
+    ast_node_free(e);
+
+    e = parse_ok("true && false");
+    check_binop(e, AST_OP_AND);
+    check_bool(e->binop.left_operand, true);
+    check_bool(e->binop.right_operand, false);
+    ast_node_free(e);
+}
+
+static void test_not(void)
+{
+    ast_node_t *e = parse_ok("!a");
+    check_id(check_unop(e, AST_UOP_NOT), "a");
+    ast_node_free(e);
+
+    e = parse_ok("!!a");
+    check_id(check_unop(check_unop(e, AST_UOP_NOT), AST_UOP_NOT), "a");
+    ast_node_free(e);
+
+    e = parse_ok("!f(x)"); /* operandem může být volání */
+    check_call(check_unop(e, AST_UOP_NOT), "f", 1);
+    ast_node_free(e);
+
+    e = parse_ok("!a == b"); /* ! váže pevněji než == */
+    check_binop(e, AST_OP_EQ);
+    check_id(check_unop(e->binop.left_operand, AST_UOP_NOT), "a");
+    check_id(e->binop.right_operand, "b");
+    ast_node_free(e);
+
+    e = parse_ok("!(x == 1)");
+    const ast_node_t *inner = check_unop(e, AST_UOP_NOT);
+    check_binop(inner, AST_OP_EQ);
+    check_id(inner->binop.left_operand, "x");
+    check_int(inner->binop.right_operand, 1);
+    ast_node_free(e);
+
+    e = parse_ok("a == !b");
+    check_binop(e, AST_OP_EQ);
+    check_id(e->binop.left_operand, "a");
+    check_id(check_unop(e->binop.right_operand, AST_UOP_NOT), "b");
+    ast_node_free(e);
+}
+
+static void test_and_or_precedence(void)
+{
+    ast_node_t *e = parse_ok("!a && b || c"); /* ((!a) && b) || c */
+    check_binop(e, AST_OP_OR);
+    const ast_node_t *l = e->binop.left_operand;
+    check_binop(l, AST_OP_AND);
+    check_id(check_unop(l->binop.left_operand, AST_UOP_NOT), "a");
+    check_id(l->binop.right_operand, "b");
+    check_id(e->binop.right_operand, "c");
+    ast_node_free(e);
+
+    e = parse_ok("a || b && c"); /* a || (b && c) */
+    check_binop(e, AST_OP_OR);
+    check_id(e->binop.left_operand, "a");
+    const ast_node_t *r = e->binop.right_operand;
+    check_binop(r, AST_OP_AND);
+    check_id(r->binop.left_operand, "b");
+    check_id(r->binop.right_operand, "c");
+    ast_node_free(e);
+
+    e = parse_ok("a < b && c != d"); /* (a < b) && (c != d) */
+    check_binop(e, AST_OP_AND);
+    check_binop(e->binop.left_operand, AST_OP_LT);
+    check_id(e->binop.left_operand->binop.left_operand, "a");
+    check_id(e->binop.left_operand->binop.right_operand, "b");
+    check_binop(e->binop.right_operand, AST_OP_NEQ);
+    check_id(e->binop.right_operand->binop.left_operand, "c");
+    check_id(e->binop.right_operand->binop.right_operand, "d");
+    ast_node_free(e);
+}
+
+static void test_and_or_associativity(void)
+{
+    ast_node_t *e = parse_ok("a && b && c"); /* (a && b) && c */
+    check_binop(e, AST_OP_AND);
+    check_binop(e->binop.left_operand, AST_OP_AND);
+    check_id(e->binop.left_operand->binop.left_operand, "a");
+    check_id(e->binop.left_operand->binop.right_operand, "b");
+    check_id(e->binop.right_operand, "c");
+    ast_node_free(e);
+
+    e = parse_ok("a || b || c"); /* (a || b) || c */
+    check_binop(e, AST_OP_OR);
+    check_binop(e->binop.left_operand, AST_OP_OR);
+    check_id(e->binop.left_operand->binop.left_operand, "a");
+    check_id(e->binop.left_operand->binop.right_operand, "b");
+    check_id(e->binop.right_operand, "c");
+    ast_node_free(e);
+}
+
+static void test_logic_errors(void)
+{
+    parse_fail("a !b", ERR_SYNTAX);        /* ! je jen prefixový */
+    parse_fail("!", ERR_SYNTAX);           /* chybí operand */
+    parse_fail("a &&", ERR_SYNTAX);        /* chybí pravý operand */
+    parse_fail("&& a", ERR_SYNTAX);        /* chybí levý operand */
+    parse_fail("a || || b", ERR_SYNTAX);   /* dva operátory za sebou */
+    parse_fail("a == b == c", ERR_SYNTAX); /* == je bez asociativity (spec) */
+    parse_fail("a & b", ERR_LEXICAL);      /* samotné & není token */
+    parse_fail("a | b", ERR_LEXICAL);      /* samotné | není token */
+}
+
+static void test_logic(void)
+{
+    test_bool_literals();
+    test_not();
+    test_and_or_precedence();
+    test_and_or_associativity();
+    test_logic_errors();
+}
+
 int main(void)
 {
     test_stack_init_free();
@@ -531,6 +681,7 @@ int main(void)
     test_reduce_invalid_handle();
     test_calls();
     test_call_newline_in_args();
+    test_logic();
 
     puts("test_expr_internal: OK");
     return 0;
