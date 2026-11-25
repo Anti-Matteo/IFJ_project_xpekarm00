@@ -653,6 +653,64 @@ static int reduce(expr_stack_t *st)
 }
 
 /**
+ * @brief Zpracuje volání funkce `id(args)` a vrátí uzel AST_CALL.
+ *
+ * @param p Parser, ze kterého se čtou tokeny (nesmí být NULL).
+ * @param out_node Výstup: uzel AST_CALL, při chybě NULL (nesmí být NULL).
+ * @return ERR_OK při úspěchu, ERR_SYNTAX nebo ERR_LEXICAL z parse_args,
+ * ERR_INTERNAL při selhání alokace.
+ */
+static int parse_call(parser_t *p, ast_node_t **out_node)
+{
+    assert(p != NULL);
+    assert(out_node != NULL);
+
+    *out_node = NULL;
+
+    token tok;
+    int rc = tok_buffer_peek(0, &p->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    assert(tok.type == TOK_ID);
+
+    ast_node_t *id = NULL;
+    rc = make_leaf(p, &tok, &id);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    tok_buffer_consume(&p->tb);
+
+    ast_node_t *call = ast_node_create(tok.line, AST_CALL);
+    if (call == NULL)
+    {
+        ast_node_free(id);
+        return ERR_INTERNAL;
+    }
+    call->call.called_expression = id;
+
+    ast_node_t *args = NULL;
+    rc = parse_args(p, &args);
+    if (rc != ERR_OK)
+    {
+        ast_node_free(call);
+        return rc;
+    }
+
+    if (!ast_node_array_add(&call->call.args_array, args))
+    {
+        ast_node_free(args);
+        ast_node_free(call);
+        return ERR_INTERNAL;
+    }
+
+    *out_node = call;
+    return ERR_OK;
+}
+
+/**
  * @brief Zpracuje jeden výraz precedenční analýzou a sestaví jeho podstrom AST.
  *
  * @param p Parser, ze kterého se čtou tokeny.
