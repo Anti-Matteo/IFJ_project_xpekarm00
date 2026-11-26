@@ -319,16 +319,43 @@ static int parse_if(parser_t *parser, ast_node_t **out_statement)
         goto error;
     }
 
-    rc = tok_check(parser, TOK_KW_ELSE, NL_NEEDED);
+    token tok;
+    rc = tok_buffer_peek(0, &parser->tb, &tok);
     if (rc != ERR_OK)
     {
         goto error;
     }
 
-    rc = parse_block(parser, &ast_node_if->if_condition.else_branch);
-    if (rc != ERR_OK)
+    if (tok.type == TOK_KW_ELSE && tok.had_newline)
     {
-        goto error;
+        rc = tok_check(parser, TOK_KW_ELSE, NL_NEEDED);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        rc = tok_buffer_peek(0, &parser->tb, &tok);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        if (tok.type == TOK_KW_IF && !tok.had_newline)
+        {
+            rc = parse_if(parser, &ast_node_if->if_condition.else_branch);
+            if (rc != ERR_OK)
+            {
+                goto error;
+            }
+        }
+        else
+        {
+            rc = parse_block(parser, &ast_node_if->if_condition.else_branch);
+            if (rc != ERR_OK)
+            {
+                goto error;
+            }
+        }
     }
 
     *out_statement = ast_node_if;

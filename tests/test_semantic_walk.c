@@ -432,7 +432,8 @@ static void test_def_errors(void)
     CHECK(run_in_main(s1, COUNT(s1)) == ERR_SEMANTIC_TYPE, "val a: Int = 2.5 -> chyba 6");
 
     ast_node_t *s2[] = {mk_def(AST_VAL_DEF, "b", NULL, mk_binop(AST_OP_LT, mk_int(1), mk_int(2)))};
-    CHECK(run_in_main(s2, COUNT(s2)) == ERR_OK, "val b = 1 < 2 -> chyba 6 (Boolean nelze ulozit)");
+    CHECK(run_in_main(s2, COUNT(s2)) == ERR_OK,
+          "val b = 1 < 2 -> OK (BOOLTHEN: Boolean lze ulozit)");
 
     ast_node_t *s3[] = {mk_def(AST_VAL_DEF, "a", mk_type(AST_BUILTIN_NONE, "Foo"), mk_int(5))};
     CHECK(run_in_main(s3, COUNT(s3)) == ERR_SEMANTIC_UNDEFINED,
@@ -734,7 +735,7 @@ static void test_body_result(void)
     CHECK(run_func_expr(mk_type(AST_BUILTIN_INT, NULL), mk_str("a")) == ERR_SEMANTIC_TYPE,
           "def f(): Int = \"a\" -> chyba 6");
     CHECK(run_func_expr(NULL, mk_cond()) == ERR_OK,
-          "def f() = 1 < 2 -> chyba 6 (Boolean nelze vratit)");
+          "def f() = 1 < 2 -> OK (BOOLTHEN: odvodi Boolean)");
     CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL), mk_expr_stmt(mk_int(5))) == ERR_OK,
           "blok konci vyrazem 5, typ Int -> OK");
     CHECK(run_func_block(mk_type(AST_BUILTIN_INT, NULL),
@@ -1063,10 +1064,10 @@ static void test_funexp(void)
     }
     {
         ast_node_t *s1[] = {mk_expr_stmt(mk_call("print", mk_cond()))};
-        CHECK(run_in_main(s1, COUNT(s1)) == ERR_OK, "print(1 < 2) (Boolean vyraz) -> chyba 5");
+        CHECK(run_in_main(s1, COUNT(s1)) == ERR_OK, "print(1 < 2) (Boolean vyraz) -> OK");
 
         ast_node_t *s2[] = {mk_expr_stmt(mk_call("toStr", mk_cond()))};
-        CHECK(run_in_main(s2, COUNT(s2)) == ERR_OK, "toStr(1 < 2) (Boolean vyraz) -> chyba 5");
+        CHECK(run_in_main(s2, COUNT(s2)) == ERR_OK, "toStr(1 < 2) (Boolean vyraz) -> OK");
     }
 
     /* 4. Špatný typ výrazu v argumentu -> 5, špatný typ výsledku volání v operaci -> 6 */

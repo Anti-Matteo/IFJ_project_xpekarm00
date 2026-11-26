@@ -156,7 +156,6 @@ static void test_syntax_errors_cleanup(void)
     const char *bad_inputs[] = {
         "(123: Int)",         /* chybí ID */
         "(a Int)",            /* chybí dvojtečka */
-        "(a: Boolean)",       /* nepovolený typ v základu */
         "(a: Int b: Double)", /* chybí čárka mezi parametry */
         "(a: Int, b: )"       /* chyba až u druhého parametru (musí uvolnit i první!) */
     };
@@ -177,12 +176,37 @@ static void test_syntax_errors_cleanup(void)
     }
 }
 
+/* 5. Parametr typu Boolean (BOOLTHEN, spec 5.2) */
+static void test_boolean_param(void)
+{
+    FILE *f = setup_input("(a: Boolean)");
+    parser_t p;
+    tok_buffer_init(&p.tb, f);
+
+    ast_node_t *params = NULL;
+    int rc = parse_params(&p, &params);
+    CHECK(rc == ERR_OK, "(a: Boolean): vraci ERR_OK");
+    CHECK(params != NULL && params->params_args_array.list_array.node_count == 1,
+          "(a: Boolean): ma 1 parametr");
+    if (params && params->params_args_array.list_array.node_count == 1)
+    {
+        ast_node_t *p0 = params->params_args_array.list_array.data_items[0];
+        CHECK(p0->param.declared_type->type_named.builtin == AST_BUILTIN_BOOLEAN,
+              "(a: Boolean): typ je Boolean");
+    }
+
+    ast_node_free(params);
+    tok_buffer_destroy(&p.tb);
+    fclose(f);
+}
+
 int main(void)
 {
     test_empty_params();
     test_multiple_params();
     test_trailing_comma();
     test_syntax_errors_cleanup();
+    test_boolean_param();
 
     printf("Parse params testy: %d/%d kontrol prošlo\n", checks_total - checks_failed,
            checks_total);
