@@ -26,8 +26,9 @@
  * - před tokenem s had_newline == true (výraz nepokračuje přes konec řádku,
  *   spec 1.2), pokud není in_parens == true.
  *
- * Volání funkce `id(args)` je operand výrazu (uzel AST_CALL, argumenty
- * zpracuje parse_args).
+ * Volání funkce `id(args)(args)…` je operand výrazu (uzel AST_CALL). Každý
+ * seznam argumentů je jeden uzel AST_ARGS_PARAMS_ARRAY v call.args_array,
+ * seznamy zpracuje parse_args.
  *
  * Vytvořeným uzlům funkce ponechává data_type NULL, doplní ho sémantická
  * analýza.
