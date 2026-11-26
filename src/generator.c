@@ -46,6 +46,7 @@ static builtin_info_t builtins[] = {
     {"chr", BUILTIN_CHR, 1, AST_BUILTIN_STRING},
     {"subStr", BUILTIN_SUB_STR, 3, AST_BUILTIN_STRING},
     {"ord", BUILTIN_ORD, 2, AST_BUILTIN_INT},
+    {"readBoolean", BUILTIN_READ_BOOLEAN, 0, AST_BUILTIN_BOOLEAN},
 };
 
 // dekleracia funkcii ---------------------------------------------------
@@ -70,7 +71,8 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out);
 static builtin_info_t *find_builtin(char *name);
 static void gen_print(ast_builtin_t type);
 static void gen_read(generator_t *gen, char *read_type, char *default_value);
-static int gen_to_str(ast_builtin_t type);
+static int gen_to_str(generator_t *gen, ast_builtin_t type);
+static void gen_bool_to_str(generator_t *gen);
 static void gen_to_int(ast_builtin_t type);
 static void gen_str_length(void);
 static void gen_chr(void);
@@ -475,10 +477,11 @@ static void gen_print(ast_builtin_t type)
 
 /**
  * @brief readLine(): String, readInt(): Int, readDouble(): Double (4).
+ * readBoolean(): Boolean (5.2).
  *
  * Číta riadok vstupu inštrukciou READ.
  * Ak je vstup chybný alebo už skončil (EOF), READ vráti nil, ale
- * vstavané funkcie majú vrátiť prázdny reťazec, resp. 0, preto sa nil
+ * vstavané funkcie majú vrátiť prázdny reťazec, 0, resp. false, preto sa nil
  * nahradí predvolenou hodnotou.
  *
  * Vygenerovaný kód (napr. readInt):
@@ -489,7 +492,7 @@ static void gen_print(ast_builtin_t type)
  *   PUSHS GF@$tmp1                          výsledok na zásobník
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
- * @param read_type Typ pre inštrukciu READ: "string", "int" alebo "float".
+ * @param read_type Typ pre inštrukciu READ: "string", "int", "float" alebo "bool".
  * @param default_value Konštanta, ktorá nahradí nil (napr. "int@0").
  */
 static void gen_read(generator_t *gen, char *read_type, char *default_value)
@@ -512,15 +515,17 @@ static void gen_read(generator_t *gen, char *read_type, char *default_value)
  *
  * Hodnota argumentu je na vrchole dátového zásobníka.
  * Prevod závisí od typu hodnoty:
- *   Int    -> INT2STRS
- *   Double -> FLOAT2STRS
- *   String -> bez zmeny
- *   Unit   -> zahodi a pushne "()"
+ *  Int    -> INT2STRS
+ *  Double -> FLOAT2STRS
+ *  String -> bez zmeny
+ *  Unit   -> zahodi a pushne "()"
+ *  Boolean -> "true" alebo "false"
  *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param type Typ argumentu.
  * @return ERR_OK, alebo ERR_INTERNAL pri neznámom type.
  */
-static int gen_to_str(ast_builtin_t type)
+static int gen_to_str(generator_t *gen, ast_builtin_t type)
 {
     switch (type)
     {
@@ -536,10 +541,34 @@ static int gen_to_str(ast_builtin_t type)
         printf("POPS GF@$tmp1\n");
         printf("PUSHS string@()\n");
         break;
+    case AST_BUILTIN_BOOLEAN:
+        gen_bool_to_str(gen);
+        break;
     default:
         return ERR_INTERNAL;
     }
     return ERR_OK;
+}
+
+/**
+ * @brief toStr pre hodnotu typu Boolean (5.2).
+ *
+ * Hodnota sa porovná s true a podľa výsledku sa pushne reťazec "true" alebo "false".
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ */
+static void gen_bool_to_str(generator_t *gen)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+
+    printf("PUSHS bool@true\n");
+    printf("JUMPIFEQS $%s$tostr$%d$true\n", name, label);
+    printf("PUSHS string@false\n");
+    printf("JUMP $%s$tostr$%d$end\n", name, label);
+    printf("LABEL $%s$tostr$%d$true\n", name, label);
+    printf("PUSHS string@true\n");
+    printf("LABEL $%s$tostr$%d$end\n", name, label);
 }
 
 /**
@@ -678,12 +707,12 @@ static void gen_ord(generator_t *gen)
  *
  * Argumenty sú výrazy (5.1). Najprv sa všetky vyhodnotia zľava
  * doprava na dátový zásobník a až potom sa vygeneruje samotná funkcia,
- * potom ich zo zásobníka vyberie. Vnorené volanie v argumente je tak
+ * ktorá ich zo zásobníka vyberie. Vnorené volanie v argumente je tak
  * celé hotové skôr, než vonkajšia funkcia použije pomocné premenné GF@$tmp.
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param builtin Popis volanej funkcie.
- * @param args Argumenty volania (termy), môže byť NULL.
+ * @param args Argumenty volania (výrazy), môže byť NULL.
  * @return ERR_OK, alebo ERR_INTERNAL.
  */
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args)
@@ -719,7 +748,7 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
         gen_read(gen, "float", "float@0x0p+0");
         break;
     case BUILTIN_TO_STR:
-        return gen_to_str(arg_type[0]);
+        return gen_to_str(gen, arg_type[0]);
     case BUILTIN_TO_INT:
         gen_to_int(arg_type[0]);
         break;
@@ -734,6 +763,9 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
         break;
     case BUILTIN_ORD:
         gen_ord(gen);
+        break;
+    case BUILTIN_READ_BOOLEAN:
+        gen_read(gen, "bool", "bool@false");
         break;
     }
     return ERR_OK;
@@ -1311,6 +1343,9 @@ static int gen_return(generator_t *gen, ast_node_t *stmt)
  *   LABEL $f$if$N$end
  *
  * Obe vetvy sú gen_block.
+ * Vetva else môže chýbať, potom je za LABEL else hneď
+ * LABEL end. Pri else if je vo vetve else ďalší uzol AST_IF, ten
+ * gen_block spracuje ako jeden príkaz.
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param stmt Uzol AST_IF.

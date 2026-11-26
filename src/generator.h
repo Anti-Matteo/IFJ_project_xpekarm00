@@ -45,7 +45,7 @@ typedef enum
  */
 typedef struct
 {
-    symb_kind_t kind;   /**< druh operandu, určuje platnú vetvu union */
+    symb_kind_t kind; /**< druh operandu, určuje platnú vetvu union */
     union
     {
         struct
@@ -88,7 +88,8 @@ typedef enum
     BUILTIN_STR_LENGTH,
     BUILTIN_CHR,
     BUILTIN_SUB_STR,
-    BUILTIN_ORD
+    BUILTIN_ORD,
+    BUILTIN_READ_BOOLEAN
 } builtin_id_t;
 
 /**
