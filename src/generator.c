@@ -80,11 +80,13 @@ static void gen_sub_str(generator_t *gen);
 static void gen_ord(generator_t *gen);
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args);
 // Volanie funkcii
-static ast_node_array_t *first_list(ast_node_array_t *lists);
+static size_t item_count(ast_node_array_t *lists);
+static ast_node_t *item_at(ast_node_array_t *lists, size_t index);
 static char *call_name(ast_node_t *call);
 static int gen_call(generator_t *gen, ast_node_t *call);
 static ast_node_t *find_function(generator_t *gen, char *name);
-static int gen_user_call(generator_t *gen, ast_node_t *func, ast_node_array_t *args);
+static ast_node_t *find_function_without_lists(generator_t *gen, ast_node_t *node);
+static int gen_user_call(generator_t *gen, ast_node_t *func, ast_node_array_t *arg_lists);
 // Výrazy
 static int gen_expr(generator_t *gen, ast_node_t *expr);
 static int gen_expr_stmt(generator_t *gen, ast_node_t *expr, bool keep_result);
@@ -196,6 +198,7 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
 {
     gen_var_t *var;
     ast_builtin_t left;
+    ast_node_t *function;
     ast_builtin_t right;
     if (node->data_type != NULL && node->data_type->kind == AST_TYPE_NAMED)
         return node->data_type->type_named.builtin;
@@ -213,6 +216,9 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
     case AST_BOOL_LIT:
         return AST_BUILTIN_BOOLEAN;
     case AST_ID:
+        function = find_function_without_lists(gen, node);
+        if (function != NULL)
+            return type_from_node(function->func_def.return_type);
         var = find_var(gen, node->id.name);
         if (var == NULL)
             return AST_BUILTIN_NONE;
@@ -712,26 +718,24 @@ static void gen_ord(generator_t *gen)
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param builtin Popis volanej funkcie.
- * @param args Argumenty volania (výrazy), môže byť NULL.
+ * @param arg_lists Zoznamy argumentov volania, môže byť NULL
  * @return ERR_OK, alebo ERR_INTERNAL.
  */
-static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args)
+static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *arg_lists)
 {
     ast_builtin_t arg_type[3]; // typy argumentov,max 3 argumenty subStr
-    size_t count = 0;
+    size_t count = item_count(arg_lists);
     int err;
-
-    if (args != NULL)
-        count = args->node_count;
     if (count != builtin->arg_count)
         return ERR_INTERNAL;
 
     for (size_t i = 0; i < count; i++)
     {
-        err = gen_expr(gen, args->data_items[i]);
+        ast_node_t *arg = item_at(arg_lists, i);
+        err = gen_expr(gen, arg);
         if (err != ERR_OK)
             return err;
-        arg_type[i] = get_type(gen, args->data_items[i]);
+        arg_type[i] = get_type(gen, arg);
     }
     switch (builtin->id)
     {
@@ -776,23 +780,59 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
 // -----------------------------------------------------------------------
 
 /**
- * @brief Vráti prvý zoznam parametrov alebo argumentov.
+ * @brief Spočíta parametre alebo argumenty vo všetkých zoznamoch (5.10).
  *
  * Definícia funkcie aj volanie majú v AST pole zoznamov (uzly
- * AST_ARGS_PARAMS_ARRAY). V základnom zadaní je zoznam vždy práve jeden.
+ * AST_ARGS_PARAMS_ARRAY). Funkcia bez zátvoriek nemá žiadny zoznam.
  *
- * @param lists Pole zoznamov z uzla AST_FUNC_DEF alebo AST_CALL.
- * @return Ukazovateľ na pole prvkov zoznamu, alebo NULL, pokiaľ zoznam chýba.
+ * Generátor berie všetky zoznamy ako jeden dlhý zoznam:
+ * add(a)(b)(c) == add(a, b, c).
+ *
+ * @param lists Pole zoznamov z uzla AST_FUNC_DEF alebo AST_CALL, môže byť NULL.
+ * @return Počet prvkov vo všetkých zoznamoch spolu.
  */
-static ast_node_array_t *first_list(ast_node_array_t *lists)
+static size_t item_count(ast_node_array_t *lists)
 {
-    if (lists->node_count == 0)
+    size_t count = 0;
+    if (lists == NULL)
+        return 0;
+
+    for (size_t i = 0; i < lists->node_count; i++)
+    {
+        ast_node_t *list = lists->data_items[i];
+        if (list != NULL && list->kind == AST_ARGS_PARAMS_ARRAY)
+            count += list->params_args_array.list_array.node_count;
+    }
+    return count;
+}
+
+/**
+ * @brief Vráti parameter alebo argument podľa poradia cez všetky zoznamy.
+ *
+ * Ide zoznam po zozname, zľava doprava.
+ *
+ * @param lists Pole zoznamov z uzla AST_FUNC_DEF alebo AST_CALL, môže byť NULL.
+ * @param index Poradie prvku od 0.
+ * @return Uzol parametra alebo argumentu, alebo NULL ak index nie je.
+ */
+static ast_node_t *item_at(ast_node_array_t *lists, size_t index)
+{
+    if (lists == NULL)
         return NULL;
 
-    ast_node_t *list = lists->data_items[0];
-    if (list == NULL || list->kind != AST_ARGS_PARAMS_ARRAY)
-        return NULL;
-    return &list->params_args_array.list_array;
+    for (size_t i = 0; i < lists->node_count; i++)
+    {
+        ast_node_t *list = lists->data_items[i];
+        if (list == NULL || list->kind != AST_ARGS_PARAMS_ARRAY)
+            continue;
+
+        ast_node_array_t *items = &list->params_args_array.list_array;
+        if (index < items->node_count)
+            return items->data_items[index];
+        // az v dalsom, preskoc
+        index -= items->node_count;
+    }
+    return NULL;
 }
 
 /**
@@ -822,16 +862,14 @@ static int gen_call(generator_t *gen, ast_node_t *call)
     char *name = call_name(call);
     if (name == NULL)
         return ERR_INTERNAL;
-
-    ast_node_array_t *args = first_list(&call->call.args_array);
-
+    ast_node_array_t *arg_lists = &call->call.args_array;
     builtin_info_t *builtin = find_builtin(name);
     if (builtin != NULL)
-        return gen_builtin(gen, builtin, args);
+        return gen_builtin(gen, builtin, arg_lists);
 
     ast_node_t *function = find_function(gen, name);
     if (function != NULL)
-        return gen_user_call(gen, function, args);
+        return gen_user_call(gen, function, arg_lists);
     return ERR_INTERNAL;
 }
 
@@ -858,6 +896,30 @@ static ast_node_t *find_function(generator_t *gen, char *name)
 }
 
 /**
+ * @brief Zistí, či je identifikátor volanie funkcie bez zoznamu parametrov.
+ *
+ * Funkcia definovaná bez zátvoriek (def answer: Int = 42) sa volá len
+ * svojím menom, v AST je to teda obyčajný AST_ID.
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param node Uzol výrazu.
+ * @return Definícia funkcie (AST_FUNC_DEF), alebo NULL, ak to nie je také volanie.
+ */
+static ast_node_t *find_function_without_lists(generator_t *gen, ast_node_t *node)
+{
+    if (node->kind != AST_ID)
+        return NULL;
+    // premenna s rovnakym menom ma prednost
+    if (find_var(gen, node->id.name) != NULL)
+        return NULL;
+
+    ast_node_t *function = find_function(gen, node->id.name);
+    if (function == NULL || function->func_def.params_array.node_count != 0)
+        return NULL;
+    return function;
+}
+
+/**
  * @brief Vygeneruje volanie užívateľskej funkcie.
  *
  * Argumenty sú výrazy (5.1) a môžu obsahovať ďalšie volania. Preto sa
@@ -876,40 +938,42 @@ static ast_node_t *find_function(generator_t *gen, char *name)
  *   CALL $f                        f urobí PUSHFRAME, TF sa stane jej LF
  *   PUSHS TF@$retval               po POPFRAME je rámec f opäť v TF
  *
+ * Pri viacerých zoznamoch sa všetky zoznamy berú ako jeden dlhý
+ * zoznam (item_count, item_at). Volanie add(x)(y)(1) vygeneruje rovnaký
+ * kód ako add(x, y, 1), argumenty sa vyhodnotia zľava doprava.
+ * Funkcia bez zoznamu (answer) nemá argumenty takže zostane len CREATEFRAME a CALL.
+ *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param func Definícia volanej funkcie (AST_FUNC_DEF).
- * @param args Argumenty volania (výrazy), môže byť NULL.
+ * @param arg_lists Zoznamy argumentov volania, môže byť NULL
  * @return ERR_OK, alebo ERR_INTERNAL.
  */
-static int gen_user_call(generator_t *gen, ast_node_t *func, ast_node_array_t *args)
+static int gen_user_call(generator_t *gen, ast_node_t *func, ast_node_array_t *arg_lists)
 {
-    ast_node_array_t *params = first_list(&func->func_def.params_array);
-    size_t param_count = 0;
-    size_t arg_count = 0;
+    ast_node_array_t *param_lists = &func->func_def.params_array;
+    size_t param_count = item_count(param_lists);
+    size_t arg_count = item_count(arg_lists);
 
-    if (params != NULL)
-        param_count = params->node_count;
-    if (args != NULL)
-        arg_count = args->node_count;
     if (param_count != arg_count)
         return ERR_INTERNAL;
     // 1. argumenty zľava doprava na zásobník
     for (size_t i = 0; i < arg_count; i++)
     {
-        ast_node_t *param = params->data_items[i];
+        ast_node_t *param = item_at(param_lists, i);
+        ast_node_t *arg = item_at(arg_lists, i);
         ast_builtin_t param_type = type_from_node(param->param.declared_type);
-        int err = gen_expr(gen, args->data_items[i]);
+        int err = gen_expr(gen, arg);
         if (err != ERR_OK)
             return err;
         // Int argument pre param typ Double
-        convert_if_needed(param_type, get_type(gen, args->data_items[i]));
+        convert_if_needed(param_type, get_type(gen, arg));
     }
     // 2. až teraz nový rámec, vnorené volania hotové
     printf("CREATEFRAME\n");
     // 3. parametre odzadu, posledný argument je na vrchu zásobníka
     for (size_t i = arg_count; i > 0; i--)
     {
-        ast_node_t *param = params->data_items[i - 1];
+        ast_node_t *param = item_at(param_lists, i - 1);
         char *param_name = param->param.variable_name->id.name;
         printf("DEFVAR TF@%s$0\n", param_name);
         printf("POPS TF@%s$0\n", param_name);
@@ -937,6 +1001,9 @@ static int gen_expr(generator_t *gen, ast_node_t *expr)
 
     if (expr == NULL)
         return ERR_INTERNAL;
+    ast_node_t *function = find_function_without_lists(gen, expr);
+    if (function != NULL)
+        return gen_user_call(gen, function, NULL);
 
     switch (expr->kind)
     {
@@ -1503,7 +1570,8 @@ static void declare_locals(generator_t *gen, ast_node_t *node)
 /**
  * @brief Vygeneruje jednu užívateľskú funkciu.
  *
- * Parametre sú v rámci. (TF@meno$0, gen_user_call)
+ * Parametre vytvoril volajúci (gen_user_call) ako TF@meno$0, po PUSHFRAME
+ * sú to LF@meno$0. Parametre zo všetkých zoznamov sú v jednom rámci
  * Výsledok funkcie: LF@$retval je na začiatku (). Ak je
  * posledný riadok tela výraz, jeho hodnota sa do LF@$retval uloží.
  *
@@ -1528,17 +1596,16 @@ static int gen_function(generator_t *gen, ast_node_t *func)
     printf("MOVE LF@$retval nil@nil\n");
 
     // parametre už v rámci sú, iba sa zapíšu do tabuľky premenných (id 0)
-    ast_node_array_t *params = first_list(&func->func_def.params_array);
-    if (params != NULL)
+    // parametre zo všetkých zoznamov, funkcia bez zoznamu nemá žiadny
+    ast_node_array_t *param_lists = &func->func_def.params_array;
+    size_t param_count = item_count(param_lists);
+    for (size_t i = 0; i < param_count; i++)
     {
-        for (size_t i = 0; i < params->node_count; i++)
-        {
-            ast_node_t *param = params->data_items[i];
-            err = add_var(gen, param->param.variable_name->id.name, 0,
-                          type_from_node(param->param.declared_type));
-            if (err != ERR_OK)
-                return err;
-        }
+        ast_node_t *param = item_at(param_lists, i);
+        err = add_var(gen, param->param.variable_name->id.name, 0,
+                      type_from_node(param->param.declared_type));
+        if (err != ERR_OK)
+            return err;
     }
 
     gen->next_var_id = 1;
