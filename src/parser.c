@@ -15,7 +15,7 @@
 
 static int parse_statement(parser_t *parser, ast_node_t **out_statement);
 static int parse_block(parser_t *parser, ast_node_t **out_block);
-static int parse_inline_expr_or_call(parser_t *parser, ast_node_t **out_expr);
+static int parse_inline_expr(parser_t *parser, ast_node_t **out_expr);
 
 typedef enum
 {
@@ -382,7 +382,7 @@ static int parse_assign(parser_t *parser, ast_node_t **out_statement)
         goto error;
     }
 
-    rc = parse_inline_expr_or_call(parser, &ast_node_assign->assign.value);
+    rc = parse_inline_expr(parser, &ast_node_assign->assign.value);
     if (rc != ERR_OK)
     {
         goto error;
@@ -430,7 +430,7 @@ static int parse_return(parser_t *parser, ast_node_t **out_statement)
 
     if (tok.type != TOK_SEMI && tok.type != TOK_DEDENT && !tok.had_newline)
     {
-        rc = parse_inline_expr_or_call(parser, &ast_node_return->ret_node.value);
+        rc = parse_inline_expr(parser, &ast_node_return->ret_node.value);
         if (rc != ERR_OK)
         {
             goto error;
@@ -507,7 +507,7 @@ static int parse_def(parser_t *parser, ast_kind_t kind, ast_node_t **out_stateme
         goto error;
     }
 
-    rc = parse_inline_expr_or_call(parser, &ast_node_def->shared_def.value);
+    rc = parse_inline_expr(parser, &ast_node_def->shared_def.value);
     if (rc != ERR_OK)
     {
         goto error;
@@ -665,7 +665,7 @@ error:
     return rc;
 }
 
-static int parse_inline_expr_or_call(parser_t *parser, ast_node_t **out_expr)
+static int parse_inline_expr(parser_t *parser, ast_node_t **out_expr)
 {
     int rc;
     *out_expr = NULL;
@@ -707,7 +707,7 @@ static int parse_function_body(parser_t *parser, ast_node_t **out_body)
     }
     else
     {
-        rc = parse_inline_expr_or_call(parser, out_body);
+        rc = parse_inline_expr(parser, out_body);
         if (rc != ERR_OK)
         {
             return rc;

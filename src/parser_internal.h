@@ -124,6 +124,10 @@ int parse_params(parser_t *p, ast_node_t **out_params);
  * Funkce tuto závorku sama zkontroluje a zkonzumuje, následně zpracuje všechny argumenty
  * a na konci úspěšně zkonzumuje i uzavírací závorku ')'.
  *
+ * Funkce je volaná v parse_call v expr.c (vzájemná rekurze) a argumenty parsuje s in_parens =
+ * true; kvůli: konec řádku uvnitř závorek výraz neukončuje (spec 1.2). Po návratu buffer stojí na
+ * prvním tokenu za ')'
+ *
  * @param p Ukazatel na parser (obsahuje token buffer).
  * @param out_args Výstupní parametr, do kterého se uloží vytvořený uzel (při chybě se nastaví na
  * NULL).
