@@ -23,11 +23,13 @@
  */
 typedef enum
 {
-    PS_UN,   /**< unární + a - */
+    PS_UN,   /**< unární +, - a ! */
     PS_MUL,  /**< * a / */
     PS_ADD,  /**< binární + a - */
     PS_REL,  /**< <, <=, >, >= */
     PS_EQ,   /**< ==, != */
+    PS_AND,  /**< && */
+    PS_OR,   /**< || */
     PS_LPAR, /**< ( */
     PS_RPAR, /**< ) */
     PS_ID,   /**< literál nebo identifikátor */
@@ -47,8 +49,8 @@ typedef enum
  * @brief Položka zásobníku.
  *
  * Vlastnictví: node je neNULL jen u ITEM_NODE a u terminálu PS_ID (list AST
- * vytvořený při shiftu). Uzel patří zásobníku, dokud ho nevezme stack_pop,
- * nebo dokud ho neuvolní stack_free.
+ * nebo volání funkce, vytvořené při shiftu). Uzel patří zásobníku, dokud ho
+ * nevezme stack_pop, nebo dokud ho neuvolní stack_free.
  */
 typedef struct
 {
@@ -56,7 +58,7 @@ typedef struct
     prec_sym_t sym;   /**< jen ITEM_TERM: třída v tabulce */
     token_type tok;   /**< jen ITEM_TERM: původní token operátoru */
     int row;          /**< jen ITEM_TERM: řádek tokenu */
-    ast_node_t *node; /**< ITEM_NODE: podstrom, ITEM_TERM typu PS_ID: list */
+    ast_node_t *node; /**< ITEM_NODE: podstrom, ITEM_TERM typu PS_ID: list nebo volání */
 } stack_item_t;
 
 /**
@@ -241,14 +243,16 @@ static bool stack_insert_mark(expr_stack_t *st, size_t after)
  * @param tok Token (nesmí být NULL).
  * @param prev Třída předchozího vstupního symbolu, `PS_END` před prvním.
  * @param depth Počet dosud otevřených závorek ve výrazu.
+ * @param in_parens true, pokud výraz leží uvnitř závorek volání. Konec řádku
+ * pak výraz neukončuje, párovost `)` se řídí jen `depth`.
  * @return Třída symbolu, tedy sloupec tabulky.
  */
-static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
+static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth, bool in_parens)
 {
     assert(tok != NULL);
     assert(depth >= 0);
 
-    if (prev != PS_END && depth == 0 && tok->had_newline)
+    if (prev != PS_END && depth == 0 && !in_parens && tok->had_newline)
     {
         return PS_END;
     }
@@ -259,6 +263,7 @@ static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
     case TOK_INT:
     case TOK_DOUBLE:
     case TOK_STRING:
+    case TOK_BOOL:
         return PS_ID;
     case TOK_STAR:
     case TOK_SLASH:
@@ -278,6 +283,12 @@ static prec_sym_t token_to_sym(const token *tok, prec_sym_t prev, int depth)
     case TOK_EQ:
     case TOK_NEQ:
         return PS_EQ;
+    case TOK_NOT:
+        return PS_UN;
+    case TOK_AND:
+        return PS_AND;
+    case TOK_OR:
+        return PS_OR;
     case TOK_LPAR:
         return PS_LPAR;
     case TOK_RPAR:
@@ -306,16 +317,18 @@ typedef enum
  * sloupec je vstupní symbol.
  */
 static const prec_rel_t prec_table[PS_COUNT][PS_COUNT] = {
-    /*          un     *,/    +,-    rel    eq     (      )      id     $ */
-    /* un  */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* *,/ */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* +,- */ {PR_LT, PR_LT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* rel */ {PR_LT, PR_LT, PR_LT, PR_NO, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* eq  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_GT, PR_LT, PR_GT},
-    /* (   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_EQ, PR_LT, PR_NO},
-    /* )   */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
-    /* id  */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
-    /* $   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_OK},
+    /*          un     *,/    +,-    rel    eq     &&     ||     (      )      id     $ */
+    /* un  */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* *,/ */ {PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* +,- */ {PR_LT, PR_LT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* rel */ {PR_LT, PR_LT, PR_LT, PR_NO, PR_GT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* eq  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* &&  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_GT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* ||  */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_GT, PR_LT, PR_GT, PR_LT, PR_GT},
+    /* (   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_EQ, PR_LT, PR_NO},
+    /* )   */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
+    /* id  */ {PR_NO, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_GT, PR_NO, PR_GT, PR_NO, PR_GT},
+    /* $   */ {PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_LT, PR_NO, PR_LT, PR_OK},
 };
 
 /**
@@ -325,7 +338,7 @@ static const prec_rel_t prec_table[PS_COUNT][PS_COUNT] = {
  * alokace zůstane token beze změny.
  *
  * @param p Parser, token musí být aktuální token v bufferu (nesmí být NULL).
- * @param tok Aktuální token typu TOK_ID, TOK_INT, TOK_DOUBLE nebo TOK_STRING.
+ * @param tok Aktuální token typu TOK_ID, TOK_INT, TOK_DOUBLE, TOK_BOOL nebo TOK_STRING.
  * @param out Výstup, při chybě NULL. Při úspěchu list patří volajícímu.
  * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace nebo když
  *         token řetězec nemá.
@@ -350,6 +363,9 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
     case TOK_STRING:
         kind = AST_STR_LIT;
         break;
+    case TOK_BOOL:
+        kind = AST_BOOL_LIT;
+        break;
     default:
         assert(tok->type == TOK_ID);
         break;
@@ -368,6 +384,10 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
     else if (kind == AST_DOUBLE_LIT)
     {
         node->lit_double.double_num = tok->value.double_value;
+    }
+    else if (kind == AST_BOOL_LIT)
+    {
+        node->lit_bool.bool_value = tok->value.bool_value;
     }
     else
     {
@@ -392,6 +412,75 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
 }
 
 /**
+ * @brief Zpracuje volání funkce `id(args)(args)…`, tedy jeden nebo více seznamů.
+ *
+ * @param p Parser, ze kterého se čtou tokeny (nesmí být NULL).
+ * @param out_node Výstup: uzel AST_CALL, při chybě NULL (nesmí být NULL).
+ * @return ERR_OK při úspěchu, ERR_SYNTAX nebo ERR_LEXICAL z parse_args,
+ * ERR_INTERNAL při selhání alokace.
+ */
+static int parse_call(parser_t *p, ast_node_t **out_node)
+{
+    assert(p != NULL);
+    assert(out_node != NULL);
+
+    *out_node = NULL;
+
+    token tok;
+    int rc = tok_buffer_peek(0, &p->tb, &tok);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    assert(tok.type == TOK_ID);
+
+    ast_node_t *id = NULL;
+    rc = make_leaf(p, &tok, &id);
+    if (rc != ERR_OK)
+    {
+        return rc;
+    }
+    tok_buffer_consume(&p->tb);
+
+    ast_node_t *call = ast_node_create(tok.line, AST_CALL);
+    if (call == NULL)
+    {
+        ast_node_free(id);
+        return ERR_INTERNAL;
+    }
+    call->call.called_expression = id;
+
+    token next;
+    do
+    {
+        ast_node_t *args = NULL;
+        rc = parse_args(p, &args);
+        if (rc != ERR_OK)
+        {
+            ast_node_free(call);
+            return rc;
+        }
+
+        if (!ast_node_array_add(&call->call.args_array, args))
+        {
+            ast_node_free(args);
+            ast_node_free(call);
+            return ERR_INTERNAL;
+        }
+
+        rc = tok_buffer_peek(0, &p->tb, &next);
+        if (rc != ERR_OK)
+        {
+            ast_node_free(call);
+            return rc;
+        }
+    } while (next.type == TOK_LPAR && !next.had_newline);
+
+    *out_node = call;
+    return ERR_OK;
+}
+
+/**
  * @brief Uloží aktuální token na zásobník a zkonzumuje ho.
  *
  * Při chybě je zásobník v neurčitém stavu a řetězec z tokenu už může být převzatý.
@@ -402,20 +491,33 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
  * @param tok Aktuální token (nesmí být NULL).
  * @param sym Třída tokenu z token_to_sym (nesmí být `PS_END`).
  * @param with_mark true při relaci `<`, false při `=`.
- * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace.
+ * @param is_call true, pokud je token ID začátkem volání funkce (sym == PS_ID).
+ * @return ERR_OK při úspěchu, ERR_INTERNAL při selhání alokace, u volání i
+ * ERR_SYNTAX nebo ERR_LEXICAL z parse_args.
  */
-static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym, bool with_mark)
+static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym, bool with_mark,
+                 bool is_call)
 {
     assert(p != NULL);
     assert(st != NULL);
     assert(tok != NULL);
     assert(sym < PS_END);
+    assert(!is_call || sym == PS_ID);
 
     stack_item_t item = {.kind = ITEM_TERM, .sym = sym, .tok = tok->type, .row = tok->line};
 
     if (sym == PS_ID)
     {
-        int rc = make_leaf(p, tok, &item.node);
+        int rc;
+        if (is_call)
+        {
+            rc = parse_call(p, &item.node);
+        }
+        else
+        {
+            rc = make_leaf(p, tok, &item.node);
+        }
+
         if (rc != ERR_OK)
         {
             return rc;
@@ -434,7 +536,10 @@ static int shift(parser_t *p, expr_stack_t *st, const token *tok, prec_sym_t sym
         return ERR_INTERNAL;
     }
 
-    tok_buffer_consume(&p->tb);
+    if (!is_call)
+    {
+        tok_buffer_consume(&p->tb);
+    }
     return ERR_OK;
 }
 
@@ -468,6 +573,10 @@ static ast_binop_t binop_of(token_type t)
         return AST_OP_EQ;
     case TOK_NEQ:
         return AST_OP_NEQ;
+    case TOK_AND:
+        return AST_OP_AND;
+    case TOK_OR:
+        return AST_OP_OR;
     default:
         assert(false && "token není binární operátor");
         return AST_OP_ADD;
@@ -509,7 +618,8 @@ static bool is_term(const stack_item_t *it, prec_sym_t sym)
 /** @brief Je položka terminál binárního operátoru? */
 static bool is_binary_op(const stack_item_t *it)
 {
-    return is_term(it, PS_MUL) || is_term(it, PS_ADD) || is_term(it, PS_REL) || is_term(it, PS_EQ);
+    return is_term(it, PS_MUL) || is_term(it, PS_ADD) || is_term(it, PS_REL) ||
+           is_term(it, PS_EQ) || is_term(it, PS_AND) || is_term(it, PS_OR);
 }
 
 /** @brief Vytvoří uzel unárního operátoru. Při chybě ERR_INTERNAL a *out zůstává NULL. */
@@ -525,6 +635,10 @@ static int make_unop(const stack_item_t *op, const stack_item_t *operand, ast_no
     if (op->tok == TOK_MINUS)
     {
         node->unop.unop_kind = AST_UOP_NEG;
+    }
+    else if (op->tok == TOK_NOT)
+    {
+        node->unop.unop_kind = AST_UOP_NOT;
     }
     else
     {
@@ -658,10 +772,11 @@ static int reduce(expr_stack_t *st)
  * @param p Parser, ze kterého se čtou tokeny.
  * @param out_expr Výstup: při úspěchu kořen podstromu výrazu, který patří volajícímu. Při chybě
  * je NULL a rozpracovaný podstrom funkce sama uvolní.
+ * @param in_parens true, pokud výraz leží uvnitř závorek volání.
  * @return ERR_OK při úspěchu, ERR_LEXICAL při lexikální chybě ze scanneru, ERR_SYNTAX při chybné
  * syntaxi výrazu včetně prázdného výrazu, ERR_INTERNAL při selhání alokace.
  */
-int parse_expr(parser_t *p, ast_node_t **out_expr)
+int parse_expr(parser_t *p, ast_node_t **out_expr, bool in_parens)
 {
     assert(p != NULL);
     assert(out_expr != NULL);
@@ -688,13 +803,26 @@ int parse_expr(parser_t *p, ast_node_t **out_expr)
             continue; /* podmínka smyčky skončí, rc nese chybu */
         }
 
-        prec_sym_t in = token_to_sym(&tok, prev, depth);
+        prec_sym_t in = token_to_sym(&tok, prev, depth, in_parens);
         prec_sym_t top = st.items[stack_top_term(&st)].sym;
         prec_rel_t rel = prec_table[top][in];
 
+        bool is_call = false;
+        if (rel == PR_LT && in == PS_ID && tok.type == TOK_ID)
+        {
+            token next;
+            rc = tok_buffer_peek(1, &p->tb, &next);
+            if (rc != ERR_OK)
+            {
+                continue; /* podmínka smyčky skončí, rc nese chybu */
+            }
+            is_call = next.type == TOK_LPAR && !next.had_newline;
+        }
+
         if (rel == PR_LT || rel == PR_EQ)
         {
-            rc = shift(p, &st, &tok, in, rel == PR_LT);
+            rc = shift(p, &st, &tok, in, rel == PR_LT, is_call);
+
             if (rc == ERR_OK)
             {
                 prev = in;

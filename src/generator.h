@@ -17,6 +17,7 @@
 #include "ast.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 /**
  * @brief Druh operandu symb instrukce IFJcode26 (7.4).
@@ -29,21 +30,22 @@ typedef enum
     SYMB_INT,    /**< konštanta int@... */
     SYMB_FLOAT,  /**< konštanta float@... */
     SYMB_STRING, /**< konštanta string@... */
+    SYMB_BOOL,   /**< konštanta bool@true alebo bool@false */
     SYMB_NIL     /**< konštanta nil@nil, reprezentuje hodnotu () typu Unit */
 } symb_kind_t;
 
 /**
  * @brief Jeden operand symb inštrukcie IFJcode26.
  *
- * Vzniká z termu v AST, volania iba termy (2.3).
+ * Vzniká z termu v AST (literál alebo premenná), z ktorého sa
+ * vygeneruje PUSHS. Argumenty volaní sú výrazy (5.1),
+ * vyhodnocujú sa cez gen_expr.
  * Platná vetva union value sa vždy určuje podľa kind.
  * Reťazce sú vypožičané z AST a symb_t ich neuvolňuje.
  */
 typedef struct
 {
-    symb_kind_t kind;   /**< druh operandu, určuje platnú vetvu union */
-    ast_builtin_t type; /**< typ hodnoty v IFJ26 (konverzia a výpis) */
-
+    symb_kind_t kind; /**< druh operandu, určuje platnú vetvu union */
     union
     {
         struct
@@ -54,6 +56,7 @@ typedef struct
         int64_t int_value;  /**< hodnota pre SYMB_INT */
         double float_value; /**< hodnota pre SYMB_FLOAT */
         char *string_value; /**< hodnota pre SYMB_STRING */
+        bool bool_value;    /**< hodnota pre SYMB_BOOL */
     } value;
 } symb_t;
 
@@ -85,7 +88,8 @@ typedef enum
     BUILTIN_STR_LENGTH,
     BUILTIN_CHR,
     BUILTIN_SUB_STR,
-    BUILTIN_ORD
+    BUILTIN_ORD,
+    BUILTIN_READ_BOOLEAN
 } builtin_id_t;
 
 /**

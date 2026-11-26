@@ -46,6 +46,7 @@ static builtin_info_t builtins[] = {
     {"chr", BUILTIN_CHR, 1, AST_BUILTIN_STRING},
     {"subStr", BUILTIN_SUB_STR, 3, AST_BUILTIN_STRING},
     {"ord", BUILTIN_ORD, 2, AST_BUILTIN_INT},
+    {"readBoolean", BUILTIN_READ_BOOLEAN, 0, AST_BUILTIN_BOOLEAN},
 };
 
 // dekleracia funkcii ---------------------------------------------------
@@ -66,17 +67,17 @@ static void print_string(char *text);
 static void print_symb(symb_t *symb);
 static void push_symb(symb_t *symb);
 static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out);
-static void move_to_temp(char *temp, symb_t *symb);
 // Vstavané funkcie
 static builtin_info_t *find_builtin(char *name);
-static void gen_print(symb_t *value);
+static void gen_print(ast_builtin_t type);
 static void gen_read(generator_t *gen, char *read_type, char *default_value);
-static int gen_to_str(symb_t *value);
-static void gen_to_int(symb_t *value);
-static void gen_str_length(symb_t *value);
-static void gen_chr(symb_t *code);
-static void gen_sub_str(generator_t *gen, symb_t *value, symb_t *start, symb_t *end);
-static void gen_ord(generator_t *gen, symb_t *value, symb_t *index);
+static int gen_to_str(generator_t *gen, ast_builtin_t type);
+static void gen_bool_to_str(generator_t *gen);
+static void gen_to_int(ast_builtin_t type);
+static void gen_str_length(void);
+static void gen_chr(void);
+static void gen_sub_str(generator_t *gen);
+static void gen_ord(generator_t *gen);
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args);
 // Volanie funkcii
 static ast_node_array_t *first_list(ast_node_array_t *lists);
@@ -89,6 +90,7 @@ static int gen_expr(generator_t *gen, ast_node_t *expr);
 static int gen_expr_stmt(generator_t *gen, ast_node_t *expr, bool keep_result);
 static int gen_unop(generator_t *gen, ast_node_t *expr);
 static int gen_binop(generator_t *gen, ast_node_t *expr);
+static int gen_logical(generator_t *gen, ast_node_t *expr);
 // Prikazy a bloky
 static int gen_var_def(generator_t *gen, ast_node_t *stmt);
 static int gen_assign(generator_t *gen, ast_node_t *stmt);
@@ -208,6 +210,8 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
         return AST_BUILTIN_STRING;
     case AST_UNIT_LIT:
         return AST_BUILTIN_UNIT;
+    case AST_BOOL_LIT:
+        return AST_BUILTIN_BOOLEAN;
     case AST_ID:
         var = find_var(gen, node->id.name);
         if (var == NULL)
@@ -217,6 +221,8 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
         return get_type(gen, node->unop.operand);
     case AST_BINOP: // ak jeden double, tak výsledok double
         if (is_relational(node->binop.binop_operator))
+            return AST_BUILTIN_BOOLEAN;
+        if (node->binop.binop_operator == AST_OP_AND || node->binop.binop_operator == AST_OP_OR)
             return AST_BUILTIN_BOOLEAN;
         left = get_type(gen, node->binop.left_operand);
         right = get_type(gen, node->binop.right_operand);
@@ -356,6 +362,12 @@ static void print_symb(symb_t *symb)
         printf("string@");
         print_string(symb->value.string_value);
         break;
+    case SYMB_BOOL:
+        if (symb->value.bool_value)
+            printf("bool@true");
+        else
+            printf("bool@false");
+        break;
     case SYMB_NIL:
         printf("nil@nil");
         break;
@@ -385,7 +397,6 @@ static void push_symb(symb_t *symb)
  */
 static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out)
 {
-    out->type = get_type(gen, term);
     gen_var_t *var;
     switch (term->kind)
     {
@@ -400,6 +411,10 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out)
     case AST_STR_LIT:
         out->kind = SYMB_STRING;
         out->value.string_value = term->lit_string.string_value;
+        break;
+    case AST_BOOL_LIT:
+        out->kind = SYMB_BOOL;
+        out->value.bool_value = term->lit_bool.bool_value;
         break;
     case AST_UNIT_LIT:
         out->kind = SYMB_NIL;
@@ -416,18 +431,6 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out)
         return ERR_INTERNAL;
     }
     return ERR_OK;
-}
-
-/**
- * @brief Vypíše inštrukciu MOVE, ktorá skopíruje operand do pomocnej premennej.
- * @param temp Meno pomocnej premennej ("GF@$tmp1").
- * @param symb Ukazovateľ na operand, ktorý sa má skopírovať.
- */
-static void move_to_temp(char *temp, symb_t *symb)
-{
-    printf("MOVE %s ", temp);
-    print_symb(symb);
-    printf("\n");
 }
 
 // -----------------------------------------------------------------------
@@ -453,31 +456,32 @@ static builtin_info_t *find_builtin(char *name)
 /**
  * @brief print(value): Unit
  *
- * Int, Double a String vypíše inštrukciou WRITE, hodnota () sa vypíše
- * ako reťazec "()".
- * @param value Ukazovateľ na operand, ktorý sa má vytlačiť.
+ * Hodnota argumentu je na vrchole dátového zásobníka. Vyberie sa do
+ * GF@$tmp1 a vypíše inštrukciou WRITE. Hodnota () sa vypíše ako "()".
+ *
+ * @param type Typ argumentu.
  */
-static void gen_print(symb_t *value)
+static void gen_print(ast_builtin_t type)
 {
-    if (value->type == AST_BUILTIN_UNIT)
+    printf("POPS GF@$tmp1\n");
+    if (type == AST_BUILTIN_UNIT)
     {
         printf("WRITE string@()\n");
     }
     else
     {
-        printf("WRITE ");
-        print_symb(value);
-        printf("\n");
+        printf("WRITE GF@$tmp1\n");
     }
     printf("PUSHS nil@nil\n");
 }
 
 /**
  * @brief readLine(): String, readInt(): Int, readDouble(): Double (4).
+ * readBoolean(): Boolean (5.2).
  *
  * Číta riadok vstupu inštrukciou READ.
  * Ak je vstup chybný alebo už skončil (EOF), READ vráti nil, ale
- * vstavané funkcie majú vrátiť prázdny reťazec, resp. 0, preto sa nil
+ * vstavané funkcie majú vrátiť prázdny reťazec, 0, resp. false, preto sa nil
  * nahradí predvolenou hodnotou.
  *
  * Vygenerovaný kód (napr. readInt):
@@ -488,7 +492,7 @@ static void gen_print(symb_t *value)
  *   PUSHS GF@$tmp1                          výsledok na zásobník
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
- * @param read_type Typ pre inštrukciu READ: "string", "int" alebo "float".
+ * @param read_type Typ pre inštrukciu READ: "string", "int", "float" alebo "bool".
  * @param default_value Konštanta, ktorá nahradí nil (napr. "int@0").
  */
 static void gen_read(generator_t *gen, char *read_type, char *default_value)
@@ -509,32 +513,36 @@ static void gen_read(generator_t *gen, char *read_type, char *default_value)
 /**
  * @brief toStr(value): String.
  *
+ * Hodnota argumentu je na vrchole dátového zásobníka.
  * Prevod závisí od typu hodnoty:
- *   Int    -> INT2STRS
- *   Double -> FLOAT2STRS
- *   String -> bez zmeny
- *   Unit   -> "()"
+ *  Int    -> INT2STRS
+ *  Double -> FLOAT2STRS
+ *  String -> bez zmeny
+ *  Unit   -> zahodi a pushne "()"
+ *  Boolean -> "true" alebo "false"
  *
- * @param value Argument funkcie.
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param type Typ argumentu.
  * @return ERR_OK, alebo ERR_INTERNAL pri neznámom type.
  */
-static int gen_to_str(symb_t *value)
+static int gen_to_str(generator_t *gen, ast_builtin_t type)
 {
-    switch (value->type)
+    switch (type)
     {
     case AST_BUILTIN_INT:
-        push_symb(value);
         printf("INT2STRS\n");
         break;
     case AST_BUILTIN_DOUBLE:
-        push_symb(value);
         printf("FLOAT2STRS\n");
         break;
     case AST_BUILTIN_STRING:
-        push_symb(value);
         break;
     case AST_BUILTIN_UNIT:
+        printf("POPS GF@$tmp1\n");
         printf("PUSHS string@()\n");
+        break;
+    case AST_BUILTIN_BOOLEAN:
+        gen_bool_to_str(gen);
         break;
     default:
         return ERR_INTERNAL;
@@ -543,46 +551,63 @@ static int gen_to_str(symb_t *value)
 }
 
 /**
+ * @brief toStr pre hodnotu typu Boolean (5.2).
+ *
+ * Hodnota sa porovná s true a podľa výsledku sa pushne reťazec "true" alebo "false".
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ */
+static void gen_bool_to_str(generator_t *gen)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+
+    printf("PUSHS bool@true\n");
+    printf("JUMPIFEQS $%s$tostr$%d$true\n", name, label);
+    printf("PUSHS string@false\n");
+    printf("JUMP $%s$tostr$%d$end\n", name, label);
+    printf("LABEL $%s$tostr$%d$true\n", name, label);
+    printf("PUSHS string@true\n");
+    printf("LABEL $%s$tostr$%d$end\n", name, label);
+}
+
+/**
  * @brief toInt(value: Double): Int.
  *
+ * Hodnota argumentu je na vrchole dátového zásobníka.
  * Desatinná časť sa oreže.
  *
- * @param value Argument funkcie.
+ * @param type Typ argumentu.
  */
-static void gen_to_int(symb_t *value)
+static void gen_to_int(ast_builtin_t type)
 {
-    push_symb(value);
-    if (value->type == AST_BUILTIN_DOUBLE)
+    if (type == AST_BUILTIN_DOUBLE)
         printf("FLOAT2INTS\n");
 }
 
 /**
  * @brief strLength(value: String): Int.
  *
- * Inštrukcia STRLEN nemá zásobníkovú verziu, preto sa dĺžka uloží
- * do GF@$tmp1 a odtiaľ na zásobník.
- *
- * @param value Argument funkcie.
+ * Inštrukcia STRLEN nemá zásobníkovú verziu, reťazec sa vyberie
+ * zo zásobníka do GF@$tmp1, dĺžka sa uloží tiež do GF@$tmp1
+ * a odtiaľ späť na zásobník.
  */
-static void gen_str_length(symb_t *value)
+static void gen_str_length(void)
 {
-    printf("STRLEN GF@$tmp1 ");
-    print_symb(value);
-    printf("\n");
+    printf("POPS GF@$tmp1\n");
+    printf("STRLEN GF@$tmp1 GF@$tmp1\n");
     printf("PUSHS GF@$tmp1\n");
 }
 
 /**
  * @brief chr(code: Int): String.
  *
+ * Hodnota argumentu je na vrchole dátového zásobníka.
  * Kód 0-127 prevedie na jednoznakový reťazec.
  * Iná hodnota je behová chyba, ktorú ohlási samotná inštrukcia.
- *
- * @param code Argument funkcie.
  */
-static void gen_chr(symb_t *code)
+static void gen_chr(void)
 {
-    push_symb(code);
     printf("INT2CHARS\n");
 }
 
@@ -598,18 +623,18 @@ static void gen_chr(symb_t *code)
  *   GF@$tmp3 = end, GF@$tmp4 = dĺžka, GF@$tmp5 = výsledok porovnania
  *   alebo jeden znak, GF@$tmp6 = výsledný reťazec.
  *
+ * Argumenty sú na dátovom zásobníku v poradí value, start, end,
+ * takže na vrchole je end. Preto sa vyberajú odzadu.
+ *
  * @param gen Ukazovateľ na aktuálny stav generátora.
- * @param value Reťazec.
- * @param start Index prvého znaku.
- * @param end Index za posledným znakom.
  */
-static void gen_sub_str(generator_t *gen, symb_t *value, symb_t *start, symb_t *end)
+static void gen_sub_str(generator_t *gen)
 {
     int label = new_label(gen);
     char *name = func_name(gen);
-    move_to_temp("GF@$tmp1", value);
-    move_to_temp("GF@$tmp2", start);
-    move_to_temp("GF@$tmp3", end);
+    printf("POPS GF@$tmp3\n");
+    printf("POPS GF@$tmp2\n");
+    printf("POPS GF@$tmp1\n");
     printf("STRLEN GF@$tmp4 GF@$tmp1\n");
 
     // start < 0
@@ -652,17 +677,17 @@ static void gen_sub_str(generator_t *gen, symb_t *value, symb_t *start, symb_t *
  *   GF@$tmp1 = reťazec, GF@$tmp2 = index, GF@$tmp3 = dĺžka,
  *   GF@$tmp4 = výsledok porovnania, GF@$tmp5 = výsledok.
  *
+ * Argumenty sú na dátovom zásobníku, na vrchole je index.
+ *
  * @param gen Ukazovateľ na aktuálny stav generátora.
- * @param value Reťazec.
- * @param index Index znaku.
  */
-static void gen_ord(generator_t *gen, symb_t *value, symb_t *index)
+static void gen_ord(generator_t *gen)
 {
     int label = new_label(gen);
     char *name = func_name(gen);
 
-    move_to_temp("GF@$tmp1", value);
-    move_to_temp("GF@$tmp2", index);
+    printf("POPS GF@$tmp2\n");
+    printf("POPS GF@$tmp1\n");
     printf("MOVE GF@$tmp5 int@-1\n");
     printf("STRLEN GF@$tmp3 GF@$tmp1\n");
     // index < 0 -> vysledok -1
@@ -679,14 +704,20 @@ static void gen_ord(generator_t *gen, symb_t *value, symb_t *index)
 
 /**
  * @brief Vygeneruje volanie vstavanej funkcie.
+ *
+ * Argumenty sú výrazy (5.1). Najprv sa všetky vyhodnotia zľava
+ * doprava na dátový zásobník a až potom sa vygeneruje samotná funkcia,
+ * ktorá ich zo zásobníka vyberie. Vnorené volanie v argumente je tak
+ * celé hotové skôr, než vonkajšia funkcia použije pomocné premenné GF@$tmp.
+ *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param builtin Popis volanej funkcie.
- * @param args Argumenty volania (termy), môže byť NULL.
+ * @param args Argumenty volania (výrazy), môže byť NULL.
  * @return ERR_OK, alebo ERR_INTERNAL.
  */
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args)
 {
-    symb_t arg[3]; // max 3 argumenty subStr
+    ast_builtin_t arg_type[3]; // typy argumentov,max 3 argumenty subStr
     size_t count = 0;
     int err;
 
@@ -697,14 +728,15 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
 
     for (size_t i = 0; i < count; i++)
     {
-        err = make_symb(gen, args->data_items[i], &arg[i]);
+        err = gen_expr(gen, args->data_items[i]);
         if (err != ERR_OK)
             return err;
+        arg_type[i] = get_type(gen, args->data_items[i]);
     }
     switch (builtin->id)
     {
     case BUILTIN_PRINT:
-        gen_print(&arg[0]);
+        gen_print(arg_type[0]);
         break;
     case BUILTIN_READ_LINE:
         gen_read(gen, "string", "string@");
@@ -716,21 +748,24 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
         gen_read(gen, "float", "float@0x0p+0");
         break;
     case BUILTIN_TO_STR:
-        return gen_to_str(&arg[0]);
+        return gen_to_str(gen, arg_type[0]);
     case BUILTIN_TO_INT:
-        gen_to_int(&arg[0]);
+        gen_to_int(arg_type[0]);
         break;
     case BUILTIN_STR_LENGTH:
-        gen_str_length(&arg[0]);
+        gen_str_length();
         break;
     case BUILTIN_CHR:
-        gen_chr(&arg[0]);
+        gen_chr();
         break;
     case BUILTIN_SUB_STR:
-        gen_sub_str(gen, &arg[0], &arg[1], &arg[2]);
+        gen_sub_str(gen);
         break;
     case BUILTIN_ORD:
-        gen_ord(gen, &arg[0], &arg[1]);
+        gen_ord(gen);
+        break;
+    case BUILTIN_READ_BOOLEAN:
+        gen_read(gen, "bool", "bool@false");
         break;
     }
     return ERR_OK;
@@ -825,18 +860,25 @@ static ast_node_t *find_function(generator_t *gen, char *name)
 /**
  * @brief Vygeneruje volanie užívateľskej funkcie.
  *
- * Vygenerovaný kód pre f(1, x), kde f má parametre a a b:
- *   CREATEFRAME                    nový prázdny dočasný rámec TF
- *   DEFVAR TF@a$0                  parametre pod ich menami (id 0)
- *   MOVE TF@a$0 int@1
- *   DEFVAR TF@b$0
- *   MOVE TF@b$0 LF@x$cislo
+ * Argumenty sú výrazy (5.1) a môžu obsahovať ďalšie volania. Preto sa
+ * najprv všetky vyhodnotia na dátový zásobník a až potom sa vytvorí
+ * rámec TF. Keby bol CREATEFRAME prvý, vnorené volanie by si vytvorilo
+ * vlastný TF a ten rozpracovaný by prepísalo.
+ *
+ * Vygenerovaný kód pre f(1, g(x)), kde f má parametre a a b:
+ *   PUSHS int@1                    1. argumenty zľava doprava na zásobník
+ *   (volanie g(x))                    výsledok g je na zásobníku
+ *   CREATEFRAME                    2. až teraz nový rámec TF
+ *   DEFVAR TF@b$0                  3. parametre odzadu, posledný
+ *   POPS TF@b$0                       argument je na vrchu zásobníka
+ *   DEFVAR TF@a$0
+ *   POPS TF@a$0
  *   CALL $f                        f urobí PUSHFRAME, TF sa stane jej LF
  *   PUSHS TF@$retval               po POPFRAME je rámec f opäť v TF
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param func Definícia volanej funkcie (AST_FUNC_DEF).
- * @param args Argumenty volania (termy), môže byť NULL.
+ * @param args Argumenty volania (výrazy), môže byť NULL.
  * @return ERR_OK, alebo ERR_INTERNAL.
  */
 static int gen_user_call(generator_t *gen, ast_node_t *func, ast_node_array_t *args)
@@ -851,27 +893,26 @@ static int gen_user_call(generator_t *gen, ast_node_t *func, ast_node_array_t *a
         arg_count = args->node_count;
     if (param_count != arg_count)
         return ERR_INTERNAL;
-
-    printf("CREATEFRAME\n");
-
+    // 1. argumenty zľava doprava na zásobník
     for (size_t i = 0; i < arg_count; i++)
     {
         ast_node_t *param = params->data_items[i];
-        char *param_name = param->param.variable_name->id.name;
         ast_builtin_t param_type = type_from_node(param->param.declared_type);
-        symb_t arg;
-        // argument
-        int err = make_symb(gen, args->data_items[i], &arg);
+        int err = gen_expr(gen, args->data_items[i]);
         if (err != ERR_OK)
             return err;
-        // parameter v novom rámci s menom, naplnený argumentom
+        // Int argument pre param typ Double
+        convert_if_needed(param_type, get_type(gen, args->data_items[i]));
+    }
+    // 2. až teraz nový rámec, vnorené volania hotové
+    printf("CREATEFRAME\n");
+    // 3. parametre odzadu, posledný argument je na vrchu zásobníka
+    for (size_t i = arg_count; i > 0; i--)
+    {
+        ast_node_t *param = params->data_items[i - 1];
+        char *param_name = param->param.variable_name->id.name;
         printf("DEFVAR TF@%s$0\n", param_name);
-        if (param_type == AST_BUILTIN_DOUBLE && arg.type == AST_BUILTIN_INT)
-            printf("INT2FLOAT TF@%s$0 ", param_name);
-        else
-            printf("MOVE TF@%s$0 ", param_name);
-        print_symb(&arg);
-        printf("\n");
+        printf("POPS TF@%s$0\n", param_name);
     }
     printf("CALL $%s\n", func->func_def.func_name->id.name);
     // výsledok volania na zásobníku
@@ -902,6 +943,7 @@ static int gen_expr(generator_t *gen, ast_node_t *expr)
     case AST_INT_LIT:
     case AST_DOUBLE_LIT:
     case AST_STR_LIT:
+    case AST_BOOL_LIT:
     case AST_UNIT_LIT:
     case AST_ID:
         err = make_symb(gen, expr, &symb);
@@ -951,10 +993,11 @@ static int gen_expr_stmt(generator_t *gen, ast_node_t *expr, bool keep_result)
 }
 
 /**
- * @brief Unárne operátory - a +.
+ * @brief Unárne operátory - , + a !
  *
  * Negácia sa počíta vynásobením -1.
  * Unárne + hodnotu nemení.
+ * ! logická negácia je inštrukcia NOTS
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param expr Uzol AST_UNOP.
@@ -980,8 +1023,10 @@ static int gen_unop(generator_t *gen, ast_node_t *expr)
     case AST_UOP_PLUS:
         // hodnota sa nemení
         break;
+    case AST_UOP_NOT:
+        printf("NOTS\n");
+        break;
     default:
-        // ! (5.2)
         return ERR_INTERNAL;
     }
     return ERR_OK;
@@ -994,6 +1039,7 @@ static int gen_unop(generator_t *gen, ast_node_t *expr)
  * Delenie dvoch Int je celočíselné (IDIVS, zaokrúhľuje k nule), inak desatinné (DIVS).
  * Operátor + nad String je konkatenácia, operandy sa presunú do GF@$tmp1 a GF@$tmp2.
  * Operátory <=, >= a != sa skladajú z opačnej relácie a NOTS
+ * && a || v gen_logical, pravý operand sa nesmie vyhodnotiť vždy.
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param expr Uzol AST_BINOP.
@@ -1001,6 +1047,8 @@ static int gen_unop(generator_t *gen, ast_node_t *expr)
  */
 static int gen_binop(generator_t *gen, ast_node_t *expr)
 {
+    if (expr->binop.binop_operator == AST_OP_AND || expr->binop.binop_operator == AST_OP_OR)
+        return gen_logical(gen, expr);
     ast_node_t *left = expr->binop.left_operand;
     ast_node_t *right = expr->binop.right_operand;
     ast_builtin_t left_type = get_type(gen, left);
@@ -1074,9 +1122,57 @@ static int gen_binop(generator_t *gen, ast_node_t *expr)
         printf("NOTS\n");
         break;
     default:
-        // rozsirenie (&&, ||, ++)
+        // rozsirenie (++)
         return ERR_INTERNAL;
     }
+    return ERR_OK;
+}
+
+/**
+ * @brief Logické operátory && a ||.
+ *
+ * Pravý operand sa vyhodnotí len vtedy, keď ľavý ešte nerozhodol.
+ * Pri && ľavé false (výsledok je false),
+ * Pri || ľavé true (výsledok je true).
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param expr Uzol AST_BINOP s operátorom && alebo ||.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_logical(generator_t *gen, ast_node_t *expr)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+    char *op_name;
+    char *left_value; // rozhoduje o postupe, výsledku
+
+    if (expr->binop.binop_operator == AST_OP_AND)
+    {
+        op_name = "and";
+        left_value = "bool@false";
+    }
+    else
+    {
+        op_name = "or";
+        left_value = "bool@true";
+    }
+
+    // ľavý operand
+    int err = gen_expr(gen, expr->binop.left_operand);
+    if (err != ERR_OK)
+        return err;
+    // ľavý rozhodol, pravý skip
+    printf("PUSHS %s\n", left_value);
+    printf("JUMPIFEQS $%s$%s$%d$skip\n", name, op_name, label);
+    // ľavý nerozhodol - pravý operand, jeho hodnota je výsledok
+    err = gen_expr(gen, expr->binop.right_operand);
+    if (err != ERR_OK)
+        return err;
+    printf("JUMP $%s$%s$%d$end\n", name, op_name, label);
+    // ľavý rozhodol, jeho hodnota je výsledok
+    printf("LABEL $%s$%s$%d$skip\n", name, op_name, label);
+    printf("PUSHS %s\n", left_value);
+    printf("LABEL $%s$%s$%d$end\n", name, op_name, label);
     return ERR_OK;
 }
 
@@ -1247,6 +1343,9 @@ static int gen_return(generator_t *gen, ast_node_t *stmt)
  *   LABEL $f$if$N$end
  *
  * Obe vetvy sú gen_block.
+ * Vetva else môže chýbať, potom je za LABEL else hneď
+ * LABEL end. Pri else if je vo vetve else ďalší uzol AST_IF, ten
+ * gen_block spracuje ako jeden príkaz.
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param stmt Uzol AST_IF.

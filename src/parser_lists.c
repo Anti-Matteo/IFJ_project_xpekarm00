@@ -196,7 +196,7 @@ int parse_args(parser_t *p, ast_node_t **out_args)
     {
         ast_node_t *expr_node = NULL;
 
-        int result_parse_expr = parse_expr(p, &expr_node);
+        int result_parse_expr = parse_expr(p, &expr_node, true);
         if (result_parse_expr != ERR_OK)
         {
             ast_node_free(args_arr_node);

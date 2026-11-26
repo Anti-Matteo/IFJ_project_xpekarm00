@@ -15,8 +15,7 @@
 
 static int parse_statement(parser_t *parser, ast_node_t **out_statement);
 static int parse_block(parser_t *parser, ast_node_t **out_block);
-static int parse_inline_expr(parser_t *parser, ast_node_t **out_expr);
-static int parse_expr_or_call(parser_t *parser, ast_node_t **out_expr);
+static int parse_inline_expr_or_call(parser_t *parser, ast_node_t **out_expr);
 
 typedef enum
 {
@@ -190,7 +189,7 @@ static int parse_expr_stmt(parser_t *parser, ast_node_t **out_statement)
         goto error;
     }
 
-    rc = parse_expr_or_call(parser, &ast_node_expr_stmt->expr_stmt.expression);
+    rc = parse_expr(parser, &ast_node_expr_stmt->expr_stmt.expression, false);
     if (rc != ERR_OK)
     {
         goto error;
@@ -218,7 +217,7 @@ static int parse_condition(parser_t *parser, ast_node_t **out_condition)
     {
         return ERR_SYNTAX;
     }
-    rc = parse_expr(parser, out_condition);
+    rc = parse_expr(parser, out_condition, false);
     if (rc != ERR_OK)
     {
         return rc;
@@ -765,7 +764,7 @@ static int parse_inline_expr(parser_t *parser, ast_node_t **out_expr)
         return rc;
     }
 
-    return parse_expr_or_call(parser, out_expr);
+    return parse_expr(parser, out_expr, false);
 }
 
 static int parse_function_body(parser_t *parser, ast_node_t **out_body)

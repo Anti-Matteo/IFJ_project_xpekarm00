@@ -94,82 +94,110 @@ static int sem_rename_id_with_uid(ast_node_t *id_node, size_t uid)
 }
 
 /**
- * @brief Sestaví pole parametrů funkce z jejího AST.
+ * @brief Sestaví pole parametrů funkce ze všech jejích seznamů parametrů.
  *
  * @param func_node Uzel druhu AST_FUNC_DEF (nesmí být NULL).
  * @param out_params Výstupní pole parametrů (nesmí být NULL).
  * @param out_count Výstupní počet parametrů (nesmí být NULL).
+ * @param out_list_sizes Výstupní velikosti seznamů, NULL bez seznamů (nesmí být NULL).
+ * @param out_list_count Výstupní počet seznamů (nesmí být NULL).
  * @return ERR_OK při úspěchu, ERR_SEMANTIC_UNDEFINED při neznámém typu,
  * ERR_SEMANTIC_REDEFINE při duplicitním jménu, ERR_INTERNAL při selhání
  * alokace nebo uzlu jiného druhu než AST_PARAM.
  */
-static int sem_build_params(ast_node_t *func_node, param_t **out_params, size_t *out_count)
+static int sem_build_params(ast_node_t *func_node, param_t **out_params, size_t *out_count,
+                            size_t **out_list_sizes, size_t *out_list_count)
 {
     assert(func_node != NULL && func_node->kind == AST_FUNC_DEF);
     assert(out_params != NULL && out_count != NULL);
+    assert(out_list_sizes != NULL && out_list_count != NULL);
 
     *out_params = NULL;
     *out_count = 0;
+    *out_list_sizes = NULL;
+    *out_list_count = 0;
 
-    if (func_node->func_def.params_array.node_count == 0)
+    ast_node_array_t *lists = &func_node->func_def.params_array;
+    size_t list_count = lists->node_count;
+    if (list_count == 0)
     {
         return ERR_OK;
     }
 
-    /* TODO: Čte se jen první seznam parametrů, další seznamy (PARAMLISTS) chybí. */
-    ast_node_array_t *list =
-        &func_node->func_def.params_array.data_items[0]->params_args_array.list_array;
-    size_t count = list->node_count;
-    if (count == 0)
-    {
-        return ERR_OK;
-    }
-
-    param_t *params = calloc(count, sizeof(param_t));
-    if (params == NULL)
+    size_t *list_sizes = malloc(list_count * sizeof(size_t));
+    if (list_sizes == NULL)
     {
         return ERR_INTERNAL;
     }
 
-    int rc = ERR_OK;
-    for (size_t i = 0; i < count && rc == ERR_OK; i++)
+    size_t count = 0;
+    for (size_t l = 0; l < list_count; l++)
     {
-        ast_node_t *param = list->data_items[i];
-        if (param == NULL || param->kind != AST_PARAM)
+        ast_node_t *list = lists->data_items[l];
+        if (list == NULL || list->kind != AST_ARGS_PARAMS_ARRAY)
         {
-            rc = ERR_INTERNAL;
-            break;
+            free(list_sizes);
+            return ERR_INTERNAL;
         }
+        list_sizes[l] = list->params_args_array.list_array.node_count;
+        count += list_sizes[l];
+    }
 
-        const char *name = param->param.variable_name->id.name;
-        params[i].type = ast_node_to_type(param->param.declared_type);
-        if (params[i].type == TYPE_UNKNOWN)
+    param_t *params = NULL;
+    if (count > 0)
+    {
+        params = calloc(count, sizeof(param_t));
+        if (params == NULL)
         {
-            rc = ERR_SEMANTIC_UNDEFINED;
-            break;
+            free(list_sizes);
+            return ERR_INTERNAL;
         }
+    }
 
-        for (size_t j = 0; j < i; j++)
+    int rc = ERR_OK;
+    size_t k = 0; /* průběžný index parametru přes všechny seznamy */
+    for (size_t l = 0; l < list_count && rc == ERR_OK; l++)
+    {
+        ast_node_array_t *list = &lists->data_items[l]->params_args_array.list_array;
+        for (size_t i = 0; i < list->node_count && rc == ERR_OK; i++, k++)
         {
-            if (strcmp(params[j].name, name) == 0)
+            ast_node_t *param = list->data_items[i];
+            if (param == NULL || param->kind != AST_PARAM)
             {
-                rc = ERR_SEMANTIC_REDEFINE;
+                rc = ERR_INTERNAL;
                 break;
             }
-        }
-        if (rc != ERR_OK)
-        {
-            break;
-        }
 
-        size_t len = strlen(name) + 1;
-        params[i].name = malloc(len);
-        if (params[i].name == NULL)
-        {
-            rc = ERR_INTERNAL;
-            break;
+            const char *name = param->param.variable_name->id.name;
+            params[k].type = ast_node_to_type(param->param.declared_type);
+            if (params[k].type == TYPE_UNKNOWN)
+            {
+                rc = ERR_SEMANTIC_UNDEFINED;
+                break;
+            }
+
+            for (size_t j = 0; j < k; j++)
+            {
+                if (strcmp(params[j].name, name) == 0)
+                {
+                    rc = ERR_SEMANTIC_REDEFINE;
+                    break;
+                }
+            }
+            if (rc != ERR_OK)
+            {
+                break;
+            }
+
+            size_t len = strlen(name) + 1;
+            params[k].name = malloc(len);
+            if (params[k].name == NULL)
+            {
+                rc = ERR_INTERNAL;
+                break;
+            }
+            memcpy(params[k].name, name, len);
         }
-        memcpy(params[i].name, name, len);
     }
 
     if (rc != ERR_OK)
@@ -179,11 +207,14 @@ static int sem_build_params(ast_node_t *func_node, param_t **out_params, size_t 
             free(params[i].name);
         }
         free(params);
+        free(list_sizes);
         return rc;
     }
 
     *out_params = params;
     *out_count = count;
+    *out_list_sizes = list_sizes;
+    *out_list_count = list_count;
     return ERR_OK;
 }
 
@@ -225,7 +256,9 @@ static int sem_register_func_header(sem_ctx_t *ctx, ast_node_t *func_node)
 
     param_t *params = NULL;
     size_t count = 0;
-    int rc = sem_build_params(func_node, &params, &count);
+    size_t *list_sizes = NULL;
+    size_t list_count = 0;
+    int rc = sem_build_params(func_node, &params, &count, &list_sizes, &list_count);
     if (rc != ERR_OK)
     {
         return rc;
@@ -233,6 +266,8 @@ static int sem_register_func_header(sem_ctx_t *ctx, ast_node_t *func_node)
 
     sym->data.func.params = params;
     sym->data.func.param_count = count;
+    sym->data.func.list_sizes = list_sizes;
+    sym->data.func.list_count = list_count;
     return ERR_OK;
 }
 
@@ -919,6 +954,14 @@ static int register_builtin(scope_stack_t *scopes, const char *name, type_t ret_
     {
         sym->data.func.params = NULL;
     }
+
+    sym->data.func.list_sizes = malloc(sizeof(size_t));
+    if (sym->data.func.list_sizes == NULL)
+    {
+        return ERR_INTERNAL;
+    }
+    sym->data.func.list_sizes[0] = param_count;
+    sym->data.func.list_count = 1;
 
     return ERR_OK;
 }

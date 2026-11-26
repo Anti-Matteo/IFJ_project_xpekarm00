@@ -66,10 +66,12 @@ typedef struct
  * `data.func.params`: Pole alokuje a jednorázově nastavuje volající.
  * `param_t.name`: Alokuje volající (`malloc` + kopie).
  *
- * Invariant parametrů (`kind == SYMBOL_FUNC`):
- * `params` je `NULL` právě tehdy, když `param_count` je `0`.
- * Jinak má pole přesně `param_count` prvků s platnými `param_t.name`.
- *
+ * Invariant seznamů parametrů (`kind == SYMBOL_FUNC`):
+ * `list_sizes` je `NULL` právě tehdy, když `list_count` je `0`.
+ * Jinak má pole přesně `list_count` prvků a jejich součet je `param_count`.
+ * `params` obsahuje parametry všech seznamů za sebou. Funkce bez seznamu má
+ * `list_count == 0`, funkce s jedním prázdným seznamem `()` má `list_count == 1`
+ * a `list_sizes[0] == 0`.
  * Ukazatel z `symtable_insert` zůstává platný až do `symtable_free`.
  */
 struct symbol
@@ -91,6 +93,8 @@ struct symbol
             type_t return_type;
             param_t *params;
             size_t param_count;
+            size_t list_count;
+            size_t *list_sizes;
             bool is_defined;
         } func;
     } data;
