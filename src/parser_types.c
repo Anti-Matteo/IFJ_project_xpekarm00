@@ -37,6 +37,9 @@ int parse_type(parser_t *p, ast_node_t **out_type)
     case TOK_KW_UNIT:
         builtin_type = AST_BUILTIN_UNIT;
         break;
+    case TOK_KW_BOOLEAN:
+        builtin_type = AST_BUILTIN_BOOLEAN;
+        break;
     default:
         return ERR_SYNTAX;
     }
