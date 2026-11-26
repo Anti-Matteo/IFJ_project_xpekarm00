@@ -35,15 +35,15 @@ typedef enum
 /**
  * @brief Jeden operand symb inštrukcie IFJcode26.
  *
- * Vzniká z termu v AST, volania iba termy (2.3).
+ * Vzniká z termu v AST (literál alebo premenná), z ktorého sa
+ * vygeneruje PUSHS. Argumenty volaní sú výrazy (5.1),
+ * vyhodnocujú sa cez gen_expr.
  * Platná vetva union value sa vždy určuje podľa kind.
  * Reťazce sú vypožičané z AST a symb_t ich neuvolňuje.
  */
 typedef struct
 {
     symb_kind_t kind;   /**< druh operandu, určuje platnú vetvu union */
-    ast_builtin_t type; /**< typ hodnoty v IFJ26 (konverzia a výpis) */
-
     union
     {
         struct
