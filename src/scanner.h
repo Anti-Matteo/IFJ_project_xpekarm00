@@ -97,7 +97,6 @@ typedef struct
  */
 typedef struct
 {
-    token current_token;
     FILE *file;
     int paren_depth;
     int line_count;
