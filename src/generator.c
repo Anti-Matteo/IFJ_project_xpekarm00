@@ -46,6 +46,7 @@ static builtin_info_t builtins[] = {
     {"chr", BUILTIN_CHR, 1, AST_BUILTIN_STRING},
     {"subStr", BUILTIN_SUB_STR, 3, AST_BUILTIN_STRING},
     {"ord", BUILTIN_ORD, 2, AST_BUILTIN_INT},
+    {"readBoolean", BUILTIN_READ_BOOLEAN, 0, AST_BUILTIN_BOOLEAN},
 };
 
 // dekleracia funkcii ---------------------------------------------------
@@ -70,7 +71,8 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out);
 static builtin_info_t *find_builtin(char *name);
 static void gen_print(ast_builtin_t type);
 static void gen_read(generator_t *gen, char *read_type, char *default_value);
-static int gen_to_str(ast_builtin_t type);
+static int gen_to_str(generator_t *gen, ast_builtin_t type);
+static void gen_bool_to_str(generator_t *gen);
 static void gen_to_int(ast_builtin_t type);
 static void gen_str_length(void);
 static void gen_chr(void);
@@ -88,6 +90,7 @@ static int gen_expr(generator_t *gen, ast_node_t *expr);
 static int gen_expr_stmt(generator_t *gen, ast_node_t *expr, bool keep_result);
 static int gen_unop(generator_t *gen, ast_node_t *expr);
 static int gen_binop(generator_t *gen, ast_node_t *expr);
+static int gen_logical(generator_t *gen, ast_node_t *expr);
 // Prikazy a bloky
 static int gen_var_def(generator_t *gen, ast_node_t *stmt);
 static int gen_assign(generator_t *gen, ast_node_t *stmt);
@@ -207,6 +210,8 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
         return AST_BUILTIN_STRING;
     case AST_UNIT_LIT:
         return AST_BUILTIN_UNIT;
+    case AST_BOOL_LIT:
+        return AST_BUILTIN_BOOLEAN;
     case AST_ID:
         var = find_var(gen, node->id.name);
         if (var == NULL)
@@ -216,6 +221,8 @@ static ast_builtin_t get_type(generator_t *gen, ast_node_t *node)
         return get_type(gen, node->unop.operand);
     case AST_BINOP: // ak jeden double, tak výsledok double
         if (is_relational(node->binop.binop_operator))
+            return AST_BUILTIN_BOOLEAN;
+        if (node->binop.binop_operator == AST_OP_AND || node->binop.binop_operator == AST_OP_OR)
             return AST_BUILTIN_BOOLEAN;
         left = get_type(gen, node->binop.left_operand);
         right = get_type(gen, node->binop.right_operand);
@@ -355,6 +362,12 @@ static void print_symb(symb_t *symb)
         printf("string@");
         print_string(symb->value.string_value);
         break;
+    case SYMB_BOOL:
+        if (symb->value.bool_value)
+            printf("bool@true");
+        else
+            printf("bool@false");
+        break;
     case SYMB_NIL:
         printf("nil@nil");
         break;
@@ -398,6 +411,10 @@ static int make_symb(generator_t *gen, ast_node_t *term, symb_t *out)
     case AST_STR_LIT:
         out->kind = SYMB_STRING;
         out->value.string_value = term->lit_string.string_value;
+        break;
+    case AST_BOOL_LIT:
+        out->kind = SYMB_BOOL;
+        out->value.bool_value = term->lit_bool.bool_value;
         break;
     case AST_UNIT_LIT:
         out->kind = SYMB_NIL;
@@ -460,10 +477,11 @@ static void gen_print(ast_builtin_t type)
 
 /**
  * @brief readLine(): String, readInt(): Int, readDouble(): Double (4).
+ * readBoolean(): Boolean (5.2).
  *
  * Číta riadok vstupu inštrukciou READ.
  * Ak je vstup chybný alebo už skončil (EOF), READ vráti nil, ale
- * vstavané funkcie majú vrátiť prázdny reťazec, resp. 0, preto sa nil
+ * vstavané funkcie majú vrátiť prázdny reťazec, 0, resp. false, preto sa nil
  * nahradí predvolenou hodnotou.
  *
  * Vygenerovaný kód (napr. readInt):
@@ -474,7 +492,7 @@ static void gen_print(ast_builtin_t type)
  *   PUSHS GF@$tmp1                          výsledok na zásobník
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
- * @param read_type Typ pre inštrukciu READ: "string", "int" alebo "float".
+ * @param read_type Typ pre inštrukciu READ: "string", "int", "float" alebo "bool".
  * @param default_value Konštanta, ktorá nahradí nil (napr. "int@0").
  */
 static void gen_read(generator_t *gen, char *read_type, char *default_value)
@@ -497,15 +515,17 @@ static void gen_read(generator_t *gen, char *read_type, char *default_value)
  *
  * Hodnota argumentu je na vrchole dátového zásobníka.
  * Prevod závisí od typu hodnoty:
- *   Int    -> INT2STRS
- *   Double -> FLOAT2STRS
- *   String -> bez zmeny
- *   Unit   -> zahodi a pushne "()"
+ *  Int    -> INT2STRS
+ *  Double -> FLOAT2STRS
+ *  String -> bez zmeny
+ *  Unit   -> zahodi a pushne "()"
+ *  Boolean -> "true" alebo "false"
  *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param type Typ argumentu.
  * @return ERR_OK, alebo ERR_INTERNAL pri neznámom type.
  */
-static int gen_to_str(ast_builtin_t type)
+static int gen_to_str(generator_t *gen, ast_builtin_t type)
 {
     switch (type)
     {
@@ -521,10 +541,34 @@ static int gen_to_str(ast_builtin_t type)
         printf("POPS GF@$tmp1\n");
         printf("PUSHS string@()\n");
         break;
+    case AST_BUILTIN_BOOLEAN:
+        gen_bool_to_str(gen);
+        break;
     default:
         return ERR_INTERNAL;
     }
     return ERR_OK;
+}
+
+/**
+ * @brief toStr pre hodnotu typu Boolean (5.2).
+ *
+ * Hodnota sa porovná s true a podľa výsledku sa pushne reťazec "true" alebo "false".
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ */
+static void gen_bool_to_str(generator_t *gen)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+
+    printf("PUSHS bool@true\n");
+    printf("JUMPIFEQS $%s$tostr$%d$true\n", name, label);
+    printf("PUSHS string@false\n");
+    printf("JUMP $%s$tostr$%d$end\n", name, label);
+    printf("LABEL $%s$tostr$%d$true\n", name, label);
+    printf("PUSHS string@true\n");
+    printf("LABEL $%s$tostr$%d$end\n", name, label);
 }
 
 /**
@@ -663,12 +707,12 @@ static void gen_ord(generator_t *gen)
  *
  * Argumenty sú výrazy (5.1). Najprv sa všetky vyhodnotia zľava
  * doprava na dátový zásobník a až potom sa vygeneruje samotná funkcia,
- * potom ich zo zásobníka vyberie. Vnorené volanie v argumente je tak
+ * ktorá ich zo zásobníka vyberie. Vnorené volanie v argumente je tak
  * celé hotové skôr, než vonkajšia funkcia použije pomocné premenné GF@$tmp.
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param builtin Popis volanej funkcie.
- * @param args Argumenty volania (termy), môže byť NULL.
+ * @param args Argumenty volania (výrazy), môže byť NULL.
  * @return ERR_OK, alebo ERR_INTERNAL.
  */
 static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array_t *args)
@@ -704,7 +748,7 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
         gen_read(gen, "float", "float@0x0p+0");
         break;
     case BUILTIN_TO_STR:
-        return gen_to_str(arg_type[0]);
+        return gen_to_str(gen, arg_type[0]);
     case BUILTIN_TO_INT:
         gen_to_int(arg_type[0]);
         break;
@@ -719,6 +763,9 @@ static int gen_builtin(generator_t *gen, builtin_info_t *builtin, ast_node_array
         break;
     case BUILTIN_ORD:
         gen_ord(gen);
+        break;
+    case BUILTIN_READ_BOOLEAN:
+        gen_read(gen, "bool", "bool@false");
         break;
     }
     return ERR_OK;
@@ -896,6 +943,7 @@ static int gen_expr(generator_t *gen, ast_node_t *expr)
     case AST_INT_LIT:
     case AST_DOUBLE_LIT:
     case AST_STR_LIT:
+    case AST_BOOL_LIT:
     case AST_UNIT_LIT:
     case AST_ID:
         err = make_symb(gen, expr, &symb);
@@ -945,10 +993,11 @@ static int gen_expr_stmt(generator_t *gen, ast_node_t *expr, bool keep_result)
 }
 
 /**
- * @brief Unárne operátory - a +.
+ * @brief Unárne operátory - , + a !
  *
  * Negácia sa počíta vynásobením -1.
  * Unárne + hodnotu nemení.
+ * ! logická negácia je inštrukcia NOTS
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param expr Uzol AST_UNOP.
@@ -974,8 +1023,10 @@ static int gen_unop(generator_t *gen, ast_node_t *expr)
     case AST_UOP_PLUS:
         // hodnota sa nemení
         break;
+    case AST_UOP_NOT:
+        printf("NOTS\n");
+        break;
     default:
-        // ! (5.2)
         return ERR_INTERNAL;
     }
     return ERR_OK;
@@ -988,6 +1039,7 @@ static int gen_unop(generator_t *gen, ast_node_t *expr)
  * Delenie dvoch Int je celočíselné (IDIVS, zaokrúhľuje k nule), inak desatinné (DIVS).
  * Operátor + nad String je konkatenácia, operandy sa presunú do GF@$tmp1 a GF@$tmp2.
  * Operátory <=, >= a != sa skladajú z opačnej relácie a NOTS
+ * && a || v gen_logical, pravý operand sa nesmie vyhodnotiť vždy.
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param expr Uzol AST_BINOP.
@@ -995,6 +1047,8 @@ static int gen_unop(generator_t *gen, ast_node_t *expr)
  */
 static int gen_binop(generator_t *gen, ast_node_t *expr)
 {
+    if (expr->binop.binop_operator == AST_OP_AND || expr->binop.binop_operator == AST_OP_OR)
+        return gen_logical(gen, expr);
     ast_node_t *left = expr->binop.left_operand;
     ast_node_t *right = expr->binop.right_operand;
     ast_builtin_t left_type = get_type(gen, left);
@@ -1068,9 +1122,57 @@ static int gen_binop(generator_t *gen, ast_node_t *expr)
         printf("NOTS\n");
         break;
     default:
-        // rozsirenie (&&, ||, ++)
+        // rozsirenie (++)
         return ERR_INTERNAL;
     }
+    return ERR_OK;
+}
+
+/**
+ * @brief Logické operátory && a ||.
+ *
+ * Pravý operand sa vyhodnotí len vtedy, keď ľavý ešte nerozhodol.
+ * Pri && ľavé false (výsledok je false),
+ * Pri || ľavé true (výsledok je true).
+ *
+ * @param gen Ukazovateľ na aktuálny stav generátora.
+ * @param expr Uzol AST_BINOP s operátorom && alebo ||.
+ * @return ERR_OK, alebo ERR_INTERNAL.
+ */
+static int gen_logical(generator_t *gen, ast_node_t *expr)
+{
+    int label = new_label(gen);
+    char *name = func_name(gen);
+    char *op_name;
+    char *left_value; // rozhoduje o postupe, výsledku
+
+    if (expr->binop.binop_operator == AST_OP_AND)
+    {
+        op_name = "and";
+        left_value = "bool@false";
+    }
+    else
+    {
+        op_name = "or";
+        left_value = "bool@true";
+    }
+
+    // ľavý operand
+    int err = gen_expr(gen, expr->binop.left_operand);
+    if (err != ERR_OK)
+        return err;
+    // ľavý rozhodol, pravý skip
+    printf("PUSHS %s\n", left_value);
+    printf("JUMPIFEQS $%s$%s$%d$skip\n", name, op_name, label);
+    // ľavý nerozhodol - pravý operand, jeho hodnota je výsledok
+    err = gen_expr(gen, expr->binop.right_operand);
+    if (err != ERR_OK)
+        return err;
+    printf("JUMP $%s$%s$%d$end\n", name, op_name, label);
+    // ľavý rozhodol, jeho hodnota je výsledok
+    printf("LABEL $%s$%s$%d$skip\n", name, op_name, label);
+    printf("PUSHS %s\n", left_value);
+    printf("LABEL $%s$%s$%d$end\n", name, op_name, label);
     return ERR_OK;
 }
 
@@ -1241,6 +1343,9 @@ static int gen_return(generator_t *gen, ast_node_t *stmt)
  *   LABEL $f$if$N$end
  *
  * Obe vetvy sú gen_block.
+ * Vetva else môže chýbať, potom je za LABEL else hneď
+ * LABEL end. Pri else if je vo vetve else ďalší uzol AST_IF, ten
+ * gen_block spracuje ako jeden príkaz.
  *
  * @param gen Ukazovateľ na aktuálny stav generátora.
  * @param stmt Uzol AST_IF.
