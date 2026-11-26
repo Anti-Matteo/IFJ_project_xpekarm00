@@ -412,7 +412,7 @@ static int make_leaf(parser_t *p, const token *tok, ast_node_t **out)
 }
 
 /**
- * @brief Zpracuje volání funkce `id(args)` a vrátí uzel AST_CALL.
+ * @brief Zpracuje volání funkce `id(args)(args)…`, tedy jeden nebo více seznamů.
  *
  * @param p Parser, ze kterého se čtou tokeny (nesmí být NULL).
  * @param out_node Výstup: uzel AST_CALL, při chybě NULL (nesmí být NULL).
@@ -450,20 +450,31 @@ static int parse_call(parser_t *p, ast_node_t **out_node)
     }
     call->call.called_expression = id;
 
-    ast_node_t *args = NULL;
-    rc = parse_args(p, &args);
-    if (rc != ERR_OK)
+    token next;
+    do
     {
-        ast_node_free(call);
-        return rc;
-    }
+        ast_node_t *args = NULL;
+        rc = parse_args(p, &args);
+        if (rc != ERR_OK)
+        {
+            ast_node_free(call);
+            return rc;
+        }
 
-    if (!ast_node_array_add(&call->call.args_array, args))
-    {
-        ast_node_free(args);
-        ast_node_free(call);
-        return ERR_INTERNAL;
-    }
+        if (!ast_node_array_add(&call->call.args_array, args))
+        {
+            ast_node_free(args);
+            ast_node_free(call);
+            return ERR_INTERNAL;
+        }
+
+        rc = tok_buffer_peek(0, &p->tb, &next);
+        if (rc != ERR_OK)
+        {
+            ast_node_free(call);
+            return rc;
+        }
+    } while (next.type == TOK_LPAR && !next.had_newline);
 
     *out_node = call;
     return ERR_OK;
