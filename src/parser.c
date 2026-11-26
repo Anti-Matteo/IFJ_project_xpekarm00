@@ -782,19 +782,34 @@ static int parse_function(parser_t *parser, token_type tok_type, ast_node_t **ou
     ast_node_func_name->id.name = name;
     ast_node_func->func_def.func_name = ast_node_func_name;
 
-    ast_node_t *params = NULL;
-    rc = parse_params(parser, &params);
-    if (rc != ERR_OK)
+    while (true)
     {
-        goto error;
-    }
+        token tok;
+        rc = tok_buffer_peek(0, &parser->tb, &tok);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+        if (tok.type != TOK_LPAR || tok.had_newline)
+        {
+            break;
+        }
 
-    bool add_to_array_return = ast_node_array_add(&ast_node_func->func_def.params_array, params);
-    if (!add_to_array_return)
-    {
-        ast_node_free(params);
-        rc = ERR_INTERNAL;
-        goto error;
+        ast_node_t *params = NULL;
+        rc = parse_params(parser, &params);
+        if (rc != ERR_OK)
+        {
+            goto error;
+        }
+
+        bool add_to_array_return =
+            ast_node_array_add(&ast_node_func->func_def.params_array, params);
+        if (!add_to_array_return)
+        {
+            ast_node_free(params);
+            rc = ERR_INTERNAL;
+            goto error;
+        }
     }
 
     rc = parse_opt_type(parser, &ast_node_func->func_def.return_type);
