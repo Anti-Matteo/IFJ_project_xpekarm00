@@ -667,6 +667,68 @@ static void test_logic(void)
     test_logic_errors();
 }
 
+/* AI: Claude (Sonnet 5.5), prompt: "napiš testy pro víc seznamů argumentů" */
+
+/** @brief Ověří, že volání `n` má i-tý seznam o `argc` argumentech, a vrátí ho. */
+static const ast_node_array_t *call_list(const ast_node_t *n, size_t i, size_t argc)
+{
+    assert(n != NULL && n->kind == AST_CALL);
+    assert(i < n->call.args_array.node_count);
+    const ast_node_t *list = n->call.args_array.data_items[i];
+    assert(list != NULL && list->kind == AST_ARGS_PARAMS_ARRAY);
+    assert(list->params_args_array.list_array.node_count == argc);
+    (void)argc;
+    return &list->params_args_array.list_array;
+}
+
+static void test_paramlists(void)
+{
+    ast_node_t *e = parse_ok("add(1)(2)(3) + 1");
+    check_binop(e, AST_OP_ADD);
+    const ast_node_t *call = e->binop.left_operand;
+    check_id(call->call.called_expression, "add");
+    assert(call->call.args_array.node_count == 3);
+    check_int(call_list(call, 0, 1)->data_items[0], 1);
+    check_int(call_list(call, 1, 1)->data_items[0], 2);
+    check_int(call_list(call, 2, 1)->data_items[0], 3);
+    check_int(e->binop.right_operand, 1);
+    ast_node_free(e);
+
+    e = parse_ok("offset()(sum) * 2"); /* první seznam prázdný */
+    check_binop(e, AST_OP_MUL);
+    call = e->binop.left_operand;
+    check_id(call->call.called_expression, "offset");
+    assert(call->call.args_array.node_count == 2);
+    call_list(call, 0, 0);
+    check_id(call_list(call, 1, 1)->data_items[0], "sum");
+    check_int(e->binop.right_operand, 2);
+    ast_node_free(e);
+
+    e = parse_ok("f(1)()"); /* druhý seznam prázdný */
+    assert(e->kind == AST_CALL && e->call.args_array.node_count == 2);
+    call_list(e, 0, 1);
+    call_list(e, 1, 0);
+    ast_node_free(e);
+
+    e = parse_ok("answer + 1"); /* holé jméno zůstává AST_ID */
+    check_binop(e, AST_OP_ADD);
+    check_id(e->binop.left_operand, "answer");
+    ast_node_free(e);
+
+    /* `(` na novém řádku už není další seznam, jsou to dva příkazy. */
+    token_type next = TOK_EOF;
+    e = NULL;
+    int rc = parse_src("f(1)\n(2)", &e, &next);
+    assert(rc == ERR_OK);
+    assert(e->kind == AST_CALL && e->call.args_array.node_count == 1);
+    assert(next == TOK_LPAR);
+    ast_node_free(e);
+    (void)rc;
+
+    parse_fail("f(1)(", ERR_SYNTAX);  /* nedokončený druhý seznam */
+    parse_fail("f(1)(2", ERR_SYNTAX); /* chybí ')' */
+}
+
 int main(void)
 {
     test_stack_init_free();
@@ -682,6 +744,7 @@ int main(void)
     test_calls();
     test_call_newline_in_args();
     test_logic();
+    test_paramlists();
 
     puts("test_expr_internal: OK");
     return 0;
