@@ -1,82 +1,130 @@
-NL = "had_newline == true"
+NL = "had\_newline == true"
+
 expr je výraz zpracovaný precedenční analýzou
-Token smí mít NL jen tam, kde to pravidla výslovně uvádí (NL, začátek příkazu v statementList, TOK_INDENT, TOK_DEDENT). Jinde je NL chyba 2.
 
------------------------------------------------------------------------------------------------------
+expr výraz obsahuje i volání funkcí (s více seznamy) a booleovské literály a operátory.
 
-(1) Program -> TOK_KW_IMPORT TOK_ID /* musí mít hodnotu ifj26 */ TOK_PERIOD TOK_STAR FunctionList TOK_EOF
+Token smí mít NL jen tam, kde to pravidla výslovně uvádí (NL, začátek příkazu v statement\_list, TOK\_INDENT, TOK\_DEDENT). Jinde je NL chyba 2, jediná výjimka je NL uvnitř závorek.
 
-(2) FunctionList -> Function FunctionList
-(3)              |  /* ε (epsilon - konec souboru) */
+args\_lists je volaný z expr, při ID a ( bez NL.
 
-(4) Function -> NL OptMain TOK_KW_DEF TOK_ID TOK_LPAR ParamList TOK_RPAR OptType TOK_ASSIGN FunctionBody
+\-----------------------------------------------------------------------------------------------------
 
-(5) OptMain -> TOK_MAIN OptMainSuffix
-(6)         |  /* ε */
 
-(7) OptMainSuffix -> NL
-(8)              |  /* ε (pokud je def na stejném řádku) */
 
-(9) OptType -> TOK_COLON Type
-(10)        |  /* ε (typ lze v určitých případech odvodit) */
+(1) program -> TOK\_KW\_IMPORT TOK\_ID TOK\_PERIOD TOK\_STAR function\_list TOK\_EOF // TOK\_ID musí mít hodnotu ifj26
 
-(11) ParamList -> Param NonEmptyParamListOpt
-(12)          |  /* ε (prázdný seznam parametrů) */
+(2) function\_list -> function function\_list
 
-(13) NonEmptyParamListOpt -> TOK_COMMA AfterComma
-(14)                      |  /* ε */
+(3)               | // ε (epsilon - konec souboru)
 
-(15) AfterComma -> Param NonEmptyParamListOpt
-(16)            | NL /* ε */ // koncová čárka před novým řádkem
+(4) function -> NL opt\_main TOK\_KW\_DEF TOK\_ID param\_lists opt\_type TOK\_ASSIGN function\_body
 
-(17) Param -> TOK_ID TOK_COLON Type
+(5) opt\_main -> TOK\_MAIN opt\_main\_suffix
 
-(18) Type -> TOK_KW_INT
-(19)      | TOK_KW_DOUBLE
-(20)      | TOK_KW_STRING
-(21)      | TOK_KW_UNIT
+(6)          | // ε
 
-(22) FunctionBody -> Block
-(23)               | InlineExprOrCall
+(7) opt\_main\_suffix -> NL
 
-(24) Block -> TOK_INDENT statementList TOK_DEDENT
+(8)                 | // ε (pokud je def na stejném řádku)
 
-(25) statementList -> statement afterStatementEnd
+(9) opt\_type -> TOK\_COLON type
 
-(26) afterStatementEnd -> TOK_SEMI afterSemi 
-(27)                    | NL statementList
-(28)                    | /* ε */
+(10)         | // ε (typ lze v určitých případech odvodit)
 
-(29) afterSemi -> statementList
-(30)           | /* ε */
+(11) param\_lists -> TOK\_LPAR param\_list TOK\_RPAR param\_lists
 
-(31) statement -> TOK_KW_VAL TOK_ID OptType TOK_ASSIGN InlineExprOrCall
-(32)            | TOK_KW_VAR TOK_ID OptType TOK_ASSIGN InlineExprOrCall
-(33)            | TOK_ID TOK_ASSIGN InlineExprOrCall   /*rozlišují se podle dvou tokenů (peek(1))*/
-(34)            | ExprOrCall /*rozlišují se podle dvou tokenů (peek(1))*/
-(35)            | TOK_KW_RETURN AfterReturn
-(36)            | TOK_KW_IF expr TOK_KW_THEN Block NL TOK_KW_ELSE Block
-(37)            | TOK_KW_WHILE expr TOK_KW_DO Block
+(12)              | // ε
 
-(38) AfterReturn -> InlineExprOrCall
-(39)             | /* ε */ /* když další token je ;, DEDENT nebo má NL */
+(13) param\_list -> param non\_empty\_param\_list\_opt
 
-(40) Arg -> TOK_INT
-(41)     | TOK_DOUBLE
-(42)     | TOK_STRING
-(43)     | TOK_ID
-(44)     | TOK_LPAR TOK_RPAR
+(14)             | // ε (prázdný seznam parametrů)
 
-(45) ArgList -> Arg NonEmptyArgListOpt
-(46)         | /* ε */
+(15) non\_empty\_param\_list\_opt -> TOK\_COMMA after\_comma
 
-(47) NonEmptyArgListOpt -> TOK_COMMA ArgsAfterComma
-(48)                    | /* ε */
+(16)                           | // ε
 
-(49) ArgsAfterComma -> Arg NonEmptyArgListOpt
-(50)                | NL /* ε */ // koncová čárka před novým řádkem
+(17) after\_comma -> param non\_empty\_param\_list\_opt
 
-(51) ExprOrCall -> expr /*rozlišují se podle dvou tokenů (peek(1))*/
-(52)             | TOK_ID TOK_LPAR ArgList TOK_RPAR /*rozlišují se podle dvou tokenů (peek(1))*/
+(18)              | NL // ε // Koncová čárka před novým řádkem. Uvnitř závorek NL nikde nevadí, ale pořád se počítá pro pravidlo o koncové čárce
 
-(53) InlineExprOrCall -> ExprOrCall /*první token nesmí mít NL*/
+(19) param -> TOK\_ID TOK\_COLON type
+
+(20) type -> TOK\_KW\_INT
+
+(21)       | TOK\_KW\_DOUBLE
+
+(22)       | TOK\_KW\_STRING
+
+(23)       | TOK\_KW\_UNIT
+
+(24)       | TOK\_KW\_BOOLEAN
+
+(25) function\_body -> block
+
+(26)                | inline\_expr
+
+(27) block -> TOK\_INDENT statement\_list TOK\_DEDENT
+
+(28) statement\_list -> statement after\_statement\_end
+
+(29) after\_statement\_end -> TOK\_SEMI after\_semi
+
+(30)                     | NL statement\_list
+
+(31)                     | // ε
+
+(32) after\_semi -> statement\_list
+
+(33)             | // ε
+
+(34) statement -> TOK\_KW\_VAL TOK\_ID opt\_type TOK\_ASSIGN inline\_expr
+
+(35)             | TOK\_KW\_VAR TOK\_ID opt\_type TOK\_ASSIGN inline\_expr
+
+(36)             | TOK\_ID TOK\_ASSIGN inline\_expr // rozlišují se podle dvou tokenů (peek(1))
+
+(37)             | expr // rozlišují se podle dvou tokenů (peek(1))
+
+(38)             | TOK\_KW\_RETURN after\_return
+
+(39)             | if\_branch
+
+(40)             | TOK\_KW\_WHILE expr TOK\_KW\_DO block
+
+(41) if\_branch -> TOK\_KW\_IF expr TOK\_KW\_THEN block else\_branch
+
+(42) else\_branch -> NL TOK\_KW\_ELSE after\_else
+
+(43)              | // ε
+
+(44) after\_else -> if\_branch
+
+(45)             | block
+
+(46) after\_return -> inline\_expr
+
+(47)               | // ε // když další token je ;, DEDENT nebo má NL
+
+(48) args\_lists -> TOK\_LPAR arg\_list TOK\_RPAR args\_lists\_continue
+
+(49) args\_lists\_continue -> TOK\_LPAR arg\_list TOK\_RPAR args\_lists\_continue
+
+(50)                      | // ε
+
+(51) arg\_list -> arg non\_empty\_arg\_list\_opt
+
+(52)           | // ε
+
+(53) non\_empty\_arg\_list\_opt -> TOK\_COMMA args\_after\_comma
+
+(54)                          | // ε
+
+(55) args\_after\_comma -> arg non\_empty\_arg\_list\_opt
+
+(56)                   | NL // ε // Koncová čárka před novým řádkem. Uvnitř závorek NL nikde nevadí, ale pořád se počítá pro pravidlo o koncové čárce
+
+(57) arg -> expr
+
+(58) inline\_expr -> expr // první token nesmí mít NL
+
