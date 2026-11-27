@@ -1,0 +1,312 @@
+\documentclass[a4paper,11pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[czech]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{float}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6em}
+\usepackage{graphicx}      % diagramy (PDF/PNG)
+\usepackage{booktabs}      % tabulky
+\usepackage{longtable}     % dlouhé tabulky (LL tabulka)
+\usepackage{pdflscape}     % širokou tabulku otočit na šířku
+\usepackage[hidelinks]{hyperref}
+\usepackage{array}
+\usepackage{ragged2e}
+\usepackage{xcolor}
+\usepackage{array} 
+\usepackage{adjustbox}
+
+% LL tabulka
+\newcommand{\rot}[1]{\rotatebox{90}{\texttt{#1}}}
+\newcommand{\nl}[1]{#1\textsubscript{nl}}
+\newcommand{\nnl}[1]{#1\textsubscript{$\neg$nl}}
+
+\emergencystretch=2em
+
+\definecolor{grammargray}{gray}{0.35}
+
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash}p{#1}}
+
+\newcommand{\tok}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\nt}[1]{\textit{#1}}
+
+% Identifikátory fontem s pevnou šířkou, podtržítka fungují
+\newcommand{\id}[1]{\texttt{\detokenize{#1}}}
+
+\begin{document}
+\begin{titlepage}
+  \begin{center}
+    \includegraphics[width=\textwidth]{logo.png}
+
+    \vspace{\stretch{0.3}}
+
+    {\Huge\bfseries Překladač pro jazyk IFJ26}\\[0.6cm]
+    {\LARGE\bfseries Dokumentace k projektu}\\[0.5cm]
+    {\Large varianta TRP-izp}
+
+    \vspace{2cm}
+
+    {\Large
+    \begin{tabular}{@{}l@{\hspace{1.2em}}|@{\hspace{1.2em}}r@{}}
+      Šimon Maňásek (xmanass00 - 281839 ) & 25~\% \\
+      Šimon Špaček (xspaces00 - 281827 ) & 25~\% \\
+      Patrik Čierňava (xciernp00 - 282442 ) & 25~\% \\
+      \textbf{Matouš Pekař} (xpekarm00 - 281992 ) -- vedoucí & 25~\% \\
+    \end{tabular}}
+    
+    \vspace{2cm}
+    
+    {\Large Podporovaná rozšíření:}\\[0.3cm]
+    {\large BOOLTHEN, FUNEXP, PARAMLISTS}
+
+    \vspace{2cm}
+    \href{https://github.com/Anti-Matteo/IFJ_project_xpekarm00}{{\Large Odkaz na Github repozitář}}
+
+    \vspace{\stretch{0.65}}
+
+    {\large \today}
+  \end{center}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+%% ===== Tým =====
+\section{Rozdělení práce}
+\noindent Matouš Pekař (xpekarm00) byl vedoucím našeho týmu. Na starost měl hlídání termínů a rozdělení práce. Jeho úkolem bylo navrhnout strukturu pro AST, LL tabulku a implementovat syntaktickou analýzu a část sémantické analýzy.
+
+\noindent Šimon Špaček (xspaces00) měl za úkol implementovat lexikální analyzátor. Podílel se na implementaci struktury \id{token_buffer}, která spojuje lexikální a syntaktický analyzátor. Pomáhal s vybranými částmi syntaktické analýzy a vytvořil kostru sémantické analýzy.
+
+\noindent Patrik Čierňava (xciernp00) měl za hlavní úkol navrhnout a implementovat generování kódu IFJcode26.
+
+\noindent Šimon Maňásek (xmanass00) navrhl hashovací a precedenční tabulku a implementoval precedenční analýzu spolu s částí sémantické analýzy.
+
+\section{Spolupráce a kvalita kódu}
+Předem jsme si stanovili, kdo komu  schvaluje PR. Mimo speciální výjimky, třeba společná práce v parser.c jsme to dodrželi. Jednou za čas jsme měli online schůzku na platformě Discord kde jsme měli taky textové kanály pro každý modul, kde jsme komunikovali mezi sebou. Pro nějaký přehled práce jsme použili Jiru.
+
+\subsection{Testování}
+Testy jsme si psali sami, popřípadě jsme nechali AI, když jsme potřebovali obsáhlejší test. Taky jsme si psali programy ve Scale, kde jsme ověřovali okrajové situace, u kterých jsme váhali s implementací.
+\subsection{Formátování kódu}
+Pro sjednocení formátování kódu jsme zvolili nástroj clang-format s vlastními pravidly konfigurace, které jsme si uložili do souboru .clang-format.
+\begin{itemize}
+    \item \textbf{Základní styl:} LLVM.
+    \item \textbf{Odsazování:} 4 mezery.
+    \item \textbf{Složené závorky:} styl Allman.
+    \item \textbf{Délka řádku:} maximálně 100 znaků.
+    \item \textbf{Krátké funkce a podmínky:} nejsou slučovány do jednořádkového zápisu.
+    \item \textbf{Direktivy \texttt{\#include}:} zachovávají pořadí uvedené ve zdrojovém kódu.
+\end{itemize}
+
+%% ===== Návrh a implementace =====
+\section{Architektura překladače}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[
+        width=\textwidth,
+        height=0.9\textheight,
+        keepaspectratio
+    ]{blok_schema.png}
+    \caption{Blokové schéma architektury překladače}
+    \label{fig:blok-schema}
+\end{figure}
+
+\clearpage
+
+\section{Lexikální analýza}
+Základem lexikálního analyzátoru (scanner.c, scanner.h) je struktura scanner, která obsahuje vstupní soubor, stav odsazení, hloubku zanoření závorek a příznaky pro konce řádků. Inicializaci a uvolnění těchto prostředků zajišťují funkce \id{scanner_init} a \id{scanner_destroy}. Syntaktická analýza s lexerem komunikuje pomocí struktury \id{token_buffer}, která pro získání dalšího tokenu volá funkci \id{get_next_token}. Při úspěšném načtení lexému se volá funkce \id{check_token}, která aktualizuje příznaky odřádkování a hloubku závorek.
+Výstupem funkce \id{get_next_token} je struktura token. Ta obsahuje výčet \id{token_type}, ve které se nachází všechny typy tokenů a union \id{tok_value}, ve kterém je uložena konkrétní hodnota tokenu (int, double, bool nebo ukazatel na řetězec). Součástí tokenu je také příznak \id{had_newline}, pro zjištění, zda tokenu předcházel konec řádku, a položka line s číslem řádku ve zdrojovém souboru.
+Lexer pracuje s dvěma dynamickými strukturami, pro správu řetězců a odsazení. Dynamický řetězec dstring je použit pro identifikátory a řetězce. Pro libovolnou hloubku odsazení se využívá dynamicky realokovaný zásobník \id{indent_stack}. 
+Implementace žravého konečného automatu je pomocí switch(state), kde se v nekonečné smyčce načítají jednotlivé znaky a vyhodnocují se tokeny nebo chyby. Při rozhodování o víceznakových operátorech a hraničních případech, lexer nahlíží o jeden až dva znaky dopředu pomocí fgetc a ungetc a rozhoduje se podle nich další chování. Samostatné pomocné funkce zajišťují přeskakování komentářů (\id{skip_comment}), úpravu zásobníku odsazení (\id{indent_push}), kontrolu klíčových slov (\id{is_keyword}) a správu dynamického řetězce dstring. Neplatný lexém nebo chybné odsazení končí chybou \id{ERR_LEXICAL}, chyba alokace kódem \id{ERR_INTERNAL}.
+
+\section{Syntaktická analýza}
+
+\subsection{Parser}
+Parser zajišťuje syntaktickou analýzu zdrojového kódu a tvorbu abstraktního syntaktického stromu (AST). Při inicializaci se vytvoří struktura parseru, která obsahuje scanner a buffer tokenů. Parser využívá buffer o kapacitě dvou tokenů, díky čemuž může při rozhodování o dalším postupu nahlédnout na aktuální token i na token následující. Tokeny se z bufferu odebírají postupně a při vytváření uzlů AST lze převzít vlastnictví řetězcových hodnot identifikátorů.
+Analýza programu začíná kontrolou prologu `import ifj26.*`. Následně parser zpracovává definice funkcí až do konce vstupu. Rozlišuje běžné definice funkcí a definici hlavní funkce, přičemž u každé z nich zpracuje název, seznamy parametrů, případný návratový typ a tělo funkce. Tělo může být tvořeno jedním výrazem, nebo blokem příkazů.
+Při analýze příkazů parser rozpoznává deklarace proměnných a konstant, přiřazení, příkazy `return`, podmíněné příkazy `if` a cykly `while`. Podporuje také příkazy tvořené samotným výrazem. Bloky příkazů jsou reprezentovány uzly AST typu `AST\BLOCK` a jejich jednotlivé příkazy se ukládají do pole uzlů. U podmíněných příkazů se vytváří uzly pro podmínku, větev `then` a případnou větev `else`; konstrukce `else if` se zpracovává rekurzivním voláním parseru pro podmíněný příkaz.
+Samostatné pomocné funkce zpracovávají typy, seznamy parametrů a seznamy argumentů volání funkcí. Podporované pojmenované typy zahrnují `Int`, `Double`, `String`, `Unit` a `Boolean`. Seznamy parametrů i argumentů jsou reprezentovány uzly `AST\_ARGS\_PARAMS\_ARRAY`; prázdné seznamy jsou povoleny. Při zpracování argumentů se výrazy parsují s povolením zalomení řádku uvnitř závorek.
+Parser kontroluje také strukturu bloků a pravidla pro zalamování řádků. Využívá přitom tokeny `INDENT` a `DEDENT`, které vymezují začátek a konec bloku, a sleduje informaci o zalomení řádku u jednotlivých tokenů. Tím ověřuje, zda se tokeny nacházejí na očekávaných pozicích a zda je jejich použití v daném kontextu syntakticky přípustné.
+Při chybě parser vrací odpovídající chybový kód: `ERR\_LEXICAL` při lexikální chybě, `ERR\_SYNTAX` při porušení syntaktických pravidel a `ERR\_INTERNAL` při interní chybě, například při neúspěšné alokaci paměti. Pokud analýza selže, rozpracovaný AST se uvolní a výstupní ukazatel na program zůstane nastaven na `NULL`. Při úspěchu se volajícímu předá kořenový uzel `AST\_PROGRAM`; jeho uvolnění je následně odpovědností volajícího. Parser přitom nevyplňuje atribut `data\_type` uzlů AST, protože to náleží až sémantické analýze.
+
+\subsection{Abstraktní syntaktický strom}
+Tato struktura je výstupem syntaktické analýzy, slouží jako vnitřní reprezentace programu a propojuje syntaktickou analýzu, sémantickou analýzu a generátor cílového kódu. Parser AST vytváří ze zdrojového kódu pod kořenovým uzlem \id{AST_PROGRAM}. Sémantický analyzátor AST ověří, doplní uzlům výrazů datové typy, přejmenuje lokální proměnné a parametry kvůli zastínění a nahradí volání bezparametrických funkcí z \id{AST_ID} novým uzlem \id{AST_CALL}. Generátor pak upravený AST rekurzivně prochází a vypisuje výsledný kód IFJcode26. Každý uzel stromu je reprezentován strukturou \id{ast_node_t} a jeho konkrétní typ je definován ve výčtovém typu \id{ast_kind_t}, který rozlišuje definice funkcí, příkazy, řídicí struktury, výrazy, volání, literály a datové typy. Součástí uzlu je i informace, na jakém řádku zdrojového kódu se uzel nachází, ukazatel na typ výrazu (\id{data_type}), který doplňuje sémantika, a unie, která dále specifikuje daný druh uzlu. Definice funkcí, příkazy v bloku nebo seznamy parametrů a argumentů jsou uloženy do dynamického pole uzlů \id{ast_node_array_t}. S AST ostatní části překladače pracují pomocí funkcí (\id{ast_node_array_init}, \id{ast_node_array_free}, \id{ast_node_array_add}, \id{ast_node_create} a \id{ast_node_free}). Po dokončení překladu nebo při nálezu chyby se strom rekurzivně uvolní pomocí funkce \id{ast_node_free}.
+
+\subsection{Zásobník symbolů}
+Zásobník symbolů je implementován v souboru expr.c jako dynamické pole položek, jehož kapacita se při zaplnění zdvojnásobí. Vytváří ho \id{stack_init}, která na dno vloží \id{$}. Základní operace jsou \id{stack_push} a \id{stack_pop}. Dále jsme implementovali další funkce. \id{stack_top_term} vrátí index nejvyššího terminálu, \id{stack_insert_mark} vloží značku začátku handle za nejvyšší terminál a \id{stack_find_mark} najde nejvyšší značku při redukci. Značka se nevkládá na vrchol, protože nad nejvyšším terminálem může ležet neterminál patřící do handle (například E ve výrazu E \id{+} E).
+Položka zásobníku je terminál, neterminál nebo značka. U terminálu si pamatujeme třídu symbolu v precedenční tabulce, typ původního tokenu a jeho řádek. Operand je terminál třídy \id{PS_ID}, který navíc nese uzel AST vytvořený v okamžiku, kdy se token ukládá na zásobník (při shiftu). Neterminál nese hotový podstrom. Uzly patří zásobníku, dokud je z něj \id{stack_pop} neodebere. Při redukci se z odebraných uzlů sestaví uzel nový, nebo se existující uzel jen vloží zpět jako neterminál. Výsledný kořen výrazu přebírá volající. Každý uzel tak patří právě jednomu místu, takže ho \id{stack_free} při chybě uvolní jen tehdy, když ještě leží na zásobníku.
+
+\subsection{Zpracování výrazů}
+Výrazy zpracovává funkce \id{parse_expr}. Čte tokeny a vrací kořen podstromu AST. Výraz končí na konci řádku nebo na tokenu, který do něj nepatří.
+Parser pracuje s jedenácti třídami symbolů. Operátory se stejnou prioritou a asociativitou mají společnou třídu (např. \id{PS_MUL} pro \id{*} a \id{/}), dále jsou tu závorky, operand \id{PS_ID} a konec výrazu \id{PS_END}. Třídu určuje \id{token_to_sym}. Podle předchozího symbolu rozliší unární a binární \id{+} a \id{-}. Konec řádku ukončuje výraz jen tehdy, když nejsme uvnitř závorek, ať už závorek ve výrazu, nebo závorek volání funkce.
+Rozhodování řídí tabulka \id{prec_table}. Řádek je nejvyšší terminál na zásobníku, sloupec třída aktuálního tokenu. Hodnota \id{PR_LT} znamená vložit značku začátku handle a uložit symbol na zásobník (shift), \id{PR_EQ} uložit symbol bez značky a \id{PR_GT} redukovat. \id{PR_NO} je syntaktická chyba. \id{PR_OK} \id{($ proti $)} znamená úspěšný konec analýzy, pokud na zásobníku zůstal jediný neterminál. Handle tvoří položky zásobníku nad nejvyšší značkou, samotná značka do něj nepatří. Priority a asociativita jsou zakódované v tabulce, relační operátory a rovnost jsou neasociativní.
+AST se staví za běhu. Operand dostane list nebo uzel volání už při shiftu. Při reduce najde nejvyšší značku, zavolá \id{handle_to_node} a výsledný uzel vloží zpět na zásobník jako neterminál. Funkce \id{handle_to_node} podle tvaru handle buď vytvoří nový uzel (unární nebo binární operátor, Unit pro () přes \id{make_unit}), nebo vrátí existující uzel (operand, výraz v závorkách). Identifikátor následovaný ( na stejném řádku je volání funkce. Zpracuje ho \id{parse_call}, která zavolá \id{parse_args}, a ta pro každý argument rekurzivně zavolá \id{parse_expr}. Výsledný uzel volání leží na zásobníku jako běžný operand.
+
+\section{Sémantická analýza}
+Vstupním bodem sémantické analýzy je funkce \id{semantic_run}(\id{ast_node_t} *program). Ta se volá až po úspěšném vytvoření AST, který předá syntaktický analyzátor. Pro udržení kontextu je použita struktura \id{sem_ctx_t}, která obsahuje zásobník rozsahů platnosti (scopes), následně také obsahuje odkaz na právě analyzovanou funkci (\id{current_func}), kořen programu a pole stavů funkcí (\id{func_states}).
+
+Sémantický analyzátor používá dvouprůchodovou architekturu. V prvním běhu projde celý AST strom a zaregistruje všechny hlavičky funkcí, pro podporu volání funkcí před definicí \\(\id{sem_register_func_header}, \id{sem_build_params}), včetně vestavěných funkcí \\(\id{sem_register_builtins}) do tabulky symbolů. Také zkontroluje, zda má program právě jednu správnou funkci s \id{@main}. V druhém průchodu analyzátor rekurzivně prochází těla jednotlivých funkcí (\id{sem_analyze_func}), bloků (\id{sem_visit_block}), příkazů (\id{sem_visit_stmt}), výrazů (\id{sem_visit_expr}) a volání (\id{sem_visit_call}).
+
+Pro správné odvozování návratových typů funkcí a odhalení nepovolené rekurze využívá analyzátor pole stavů \id{func_states}, ve kterém má každá funkce přiřazen jeden stav \id{FUNC_NOT_VISITED}, \id{FUNC_IN_PROGRESS} nebo \id{FUNC_DONE}. Před průchodem těla funkce se ve \id{sem_analyze_func} nastaví její stav na \id{FUNC_IN_PROGRESS} a zavolá se pomocná funkce \id{sem_resolve_calls}. Ta rekurzivně projde celé tělo funkce včetně argumentů vnořených volání (pro podporu rozšíření FUNEXP) a vyhledá všechna volání uživatelských funkcí. Pokud volaná funkce nemá v hlavičce explicitně uvedený návratový typ, analyzuje se přednostně, aby byl její typ známý ještě před vyhodnocením volající funkce. Jestli ale analyzátor narazí na funkci ve stavu \id{FUNC_IN_PROGRESS}, jde o přímou nebo nepřímou rekurzi bez uvedeného návratového typu, to vede na chybu \\\id{ERR_SEMANTIC_TYPE}. Po dokončení analýzy těla a uložení odvozeného typu se stav funkce přepne na \id{FUNC_DONE}, aby se již znovu neanalyzovala.
+
+Analyzátor provádí statické kontroly typů operátorů, přiřazení, inicializací, argumentů volání a podmínek včetně implicitní konverze Int → Double. Každému uzlu výrazu v AST vyplní ukazatel \id{data_type} na typový uzel (\id{&ast_type_int} apod.) pro následné použití v generátoru kódu.
+Pro určení výsledného typu těla funkce a ověření podle její hlavičky používá analyzátor dvojici rekurzivních funkcí \id{sem_body_result_type} a \id{sem_ends_with_return}. Funkce \id{sem_body_result_type} nejdříve rozliší typ těla, u jednořádkové funkce vrací přímo \id{data_type} výrazu, ale u blokového těla vyhodnocuje jeho poslední příkaz. Pokud je poslední příkaz podmíněný (\id{AST_IF}), funkce rekurzivně vyhodnocuje větve then i else. U rozšíření BOOLTHEN chybí větev else u zkráceného if, ta se považuje za větev typu \id{TYPE_UNIT}. Zápis else if je vyhodnocován stejně jako \id{AST_IF}. Pokud pomocná funkce \id{sem_ends_with_return} potvrdí, že všechny větve končí příkazem return, je výsledkem návratový typ funkce. Jestli všechny větve vrací \id{TYPE_UNIT}, vrací se \id{TYPE_UNIT}, v jiných případech se vrací \id{TYPE_UNKNOWN}. Získaný typ se následně vyhodnotí ve funkci \id{sem_visit_func_def}, která ho porovná s hlavičkou funkce. U funkcí s explicitně určeným návratovým typem Unit se hodnota zahodí a kontrola vždy projde. Některé funkce nemusí mít uvedený návratový typ, ten se odvodí od získaného typu, pokud není \id{TYPE_UNKNOWN} a u \id{@main} musí být \id{TYPE_UNIT}. U ostatních explicitně typovaných funkcí musí výsledný typ souhlasit s hlavičkou, případně splňovat konverzi Int → Double, jinak analýza končí chybou \id{ERR_SEMANTIC_TYPE}.
+
+Správu rozsahu platnosti lokálních proměnných řeší analyzátor pomocí zásobníku tabulek symbolů (scopes). Při vstupu do těla funkce (\id{sem_visit_func_def}) nebo do nového bloku \\(\id{sem_visit_block}) se na zásobník vloží nová lokální tabulka funkcí \id{scope_push} a po opuštění bloku se opět odstraní voláním \id{scope_pop}. Vyhledávání proměnných (\id{scope_lookup}) postupuje od nejvnitřnějšího rozsahu směrem ven, tím je podporován shadowing proměnných, které se nachází v nadřazeném bloku. Pro vyřešení kolize jmen proměnných v generátoru kódu se každý výskyt identifikátoru lokální proměnné a parametru v AST přejmenuje na unikátní tvar \id{jmeno\$uid} pomocí funkce \id{sem_rename_id_with_uid}. U každé proměnné se nastavuje příznak \id{is_mutable}, který rozlišuje modifikovatelné (\id{var}) a nemodifikovatelné (\id{val}) proměnné a formální parametry funkce. Pokus o přiřazení do nemodifikovatelné proměnné nebo do formálního parametru funkce vrací chybu \id{ERR_SEMANTIC_READONLY}.
+
+\section{Generování kódu}
+Generátor se spustí až po úspěšné sémantické analýze. Dostane AST, ve kterém jsou již doplněny typy výrazů, a překládá ho přímo na IFJcode26 bez další vnitřní reprezentace. Strom prochází rekurzivně a instrukce hned vypisuje na standardní výstup. Na začátku vypíše hlavičku, pomocné globální proměnné a volání funkce main, po kterém program skončí \id{EXIT int@0}. Za tím následují všechny funkce programu.
+\subsection{Výrazy}
+Používáme zásobníkové instrukce a výsledek každého výrazu zůstane na vrcholu datového zásobníku. Instrukce, které zásobníkovou verzi nemají, pracují s pomocnými proměnnými.
+Konstanty se vypisují přímo ve tvaru IFJcode26. Desetinná čísla v hexadecimálním zápisu. V řetězcích se znaky s kódem 0–32, \texttt{\#} a \texttt{\textbackslash} zapíší jako \texttt{\textbackslash} plus trojmístný desítkový kód znaku. Ostatní znaky se vypíší beze změny. Hodnota \id{()} typu \id{Unit} je v cílovém kódu \id{nil@nil}. Je-li to očekáváno, int se převede na double. Relace \id{<=}, \id{>=} a \id{!=} skládáme z opačné relace a negace. Při \id{&&} a \id{||} se pravý operand vyhodnotí jen tehdy, když levý ještě nerozhodl o výsledku.
+\subsection{Proměnné}
+V cílovém kódu se jmenují \id{LF@jmeno$id}, kde \id{id} je číslo jejich definice ve funkci (parametry mají 0). Všechny \id{DEFVAR} jsou hned na začátku funkce, aby se proměnná z těla cyklu nedefinovala znovu. Viditelné proměnné si generátor ukládá do vlastního zásobníku. Při vstupu do bloku si zapamatuje počet proměnných, při výstupu ho vrátí zpět, a tím zapomene proměnné z bloku. Hledá se od vrcholu, takže se vždy najde nejvnitřnější definice.
+\subsection{Funkce}
+Při volání funkce se nejprve vyhodnotí všechny argumenty na datový zásobník a až potom se vytvoří rámec \id{CREATEFRAME}, jinak by ho vnořené volání v argumentu přepsalo. Argumenty se přesunou odzadu do parametrů v \id{TF}, které se po \id{PUSHFRAME} stanou lokálními proměnnými funkce. Výsledek funkce (poslední výraz těla nebo hodnota z \id{return} a při \id{Unit} vracejí vždy \id{nil@nil}) je v \id{LF@$retval} a volající si ho po návratu vloží na zásobník z \id{TF@$retval}.
+\subsection{Řídicí struktury a návěští}
+Při \id{if} a \id{while} se porovnává výsledek podmínky s \id{false} a provede se případný podmíněný skok. Návěští mají tvar \id{$funkce$druh$N}, kde \id{N} se bere z počítadla, které se nikdy nenuluje, takže jsou pak v celém programu jedinečná. Samotná funkce má návěští \id{$funkce} a na jejím konci je \id{$funkce$end}.
+\subsection{Vestavěné funkce}
+Jejich kód se vloží přímo na místo volání. Generátor zkontroluje, zda jde o vestavěnou funkci, a až potom hledá funkci uživatele. Argumenty se vyhodnotí na datový zásobník stejně jako při běžném volání a vložený kód si je vybere do pomocných proměnných \id{GF@$tmp}. Jednoduché funkce jsou jen jedna instrukce. Složitější obsahují skoky, proto si vytvoří vlastní návěští s N z počítadla, aby se při více voláních nebila. Výsledek funkce zůstane na vrcholu datového zásobníku.
+
+\section{Tabulka symbolů}
+Tabulka symbolů je tabulka s rozptýlenými položkami s implicitním zřetězením synonym (varianta TRP-izp). Kolize se neřetězí v seznamech, ale řeší lineárním sondováním, tedy uložením do dalšího volného slotu. Kapacita pole buckets je vždy mocnina dvou (nejméně \id{SYMTABLE_MIN_CAPACITY}), takže se index počítá maskou \id{hash & (capacity - 1)} bez dělení. Hashovací funkce \id{hash_function} je djb2 a počítá se ze jména symbolu. Funkce \id{find_slot} vrací slot s hledaným klíčem nebo první volný slot. Hledání smí skončit na prvním prázdném slotu, protože tabulka nepodporuje mazání. Při zaplnění nad 75\% rehash před vložením zdvojnásobí kapacitu a přesune do nového pole jen ukazatele. Symboly se nepřesouvají, takže ukazatele na ně zůstávají platné.
+
+Položka tabulky \id{symbol_t} nese jméno a druh (\id{SYMBOL_VAR} nebo \id{SYMBOL_FUNC}). Proměnná má typ, příznak \id{is_mutable} a unikátní uid. Funkce má \id{return_type}, pole params, \id{param_count}, \id{list_count} a \id{list_sizes}. Tabulka vlastní symbol i jeho jméno a při uvolnění volá \id{symtable_free} funkci \id{symbol_free}, která uvolní i params, jména parametrů a \id{list_sizes}. Nad tabulkou stojí zásobník rozsahů \id{scope_stack_t}, tedy zásobník tabulek pro bloky a samostatná tabulka globálních funkcí. Funkce \id{scope_push} otevře blok, \id{scope_pop} ho zavře. Funkce \id{scope_declare} hledá duplicitu jen v nejvnitřnějším bloku a \id{scope_lookup} hledá od nejvnitřnějšího bloku ven a nakonec mezi funkcemi.
+
+\section{Rozšíření}
+Pro projekt jsme zvolili tři rozšíření (BOOLTHEN, FUNEXP a PARAMLISTS), která jsme implementovali a otestovali na vlastních jednotkových testech. Práce na rozšířeních byla rozdělena podle jednotlivých fází překladače: Matouš Pekař (xpekarm00) upravil syntaktický analyzátor a LL gramatiku, Šimon Špaček (xspaces00) rozšířil lexikální a sémantický analyzátor, Patrik Čierňava (xciernp00) doplnil podporu rozšíření do generátoru kódu a Šimon Maňásek (xmanass00) upravil tabulku symbolů, precedenční tabulku a precedenční analyzátor výrazů.
+
+\section{Popis modulů}
+
+Jednotlivé moduly projektu jsou rozděleny do zdrojových souborů
+(\texttt{.c}) a odpovídajících hlavičkových souborů (\texttt{.h}).
+Zdrojové soubory obsahují implementaci funkcionality jednotlivých
+modulů, zatímco hlavičkové soubory deklarují rozhraní určená
+pro použití v ostatních částech projektu.
+
+\subsection{Přehled modulů}
+
+\begin{description}
+
+    \item[\texttt{generator.c} / \texttt{generator.h}]
+    Rekurzivně prochází AST po dokončení sémantické analýzy
+    a na standardní výstup generuje odpovídající kód IFJcode26.
+
+    \item[\texttt{semantic.c} / \texttt{semantic.h}]
+    Provádí dvouprůchodovou sémantickou analýzu nad AST.
+    Kontroluje typy, rozsahy platnosti, definice a rekurzi,
+    anotuje uzly výrazů datovými typy a přejmenovává
+    lokální proměnné pro potřeby generátoru kódu.
+
+    \item[\texttt{ast.c} / \texttt{ast.h}]
+    Definuje uzly abstraktního syntaktického stromu, které parser vytváří a sémantika s generátorem procházejí.
+
+    \item[\texttt{symtable.c} / \texttt{symtable.h}]
+    Tabulka s rozptýlenými položkami a implicitním zřetězením. Ukládá symboly proměnných a funkcí, tedy typ, mutabilitu a u funkcí parametry. Kolize řeší lineárním sondováním a při zaplnění nad 75\% se zvětší na dvojnásobek.
+
+    \item[\texttt{expr.c} / \texttt{expr.h}]
+    Výrazy zpracovává precedenční analýzou a vrací z nich podstrom AST. Výraz končí na prvním tokenu, který ho nemůže prodloužit. Tenhle token nechá v bufferu pro parser.
+
+    \item[\texttt{parser.c} / \texttt{parser.h}]
+    Syntaktický analyzátor postavený na rekurzivním sestupu. Zkontroluje prolog, projde všechny definice funkcí a sestaví z nich AST s kořenem AST\_PROGRAM. Výrazy předává modulu expr.
+
+    \item[\texttt{scanner.c} / \texttt{scanner.h}]
+    Lexikální analyzátor implementovaný jako konečný automat. Čte zdrojový kód a vrací tokeny, rozpoznává klíčová slova, hlídá odsazení (INDENT/DEDENT) a u každého tokenu poznamená, jestli mu předcházel konec řádku.
+
+    \item[\texttt{scope.c} / \texttt{scope.h}]
+    Zásobník tabulek symbolů pro vnořené bloky a vedle něj tabulka globálních funkcí. Symboly hledá od nejvnitřnějšího bloku směrem ven a nakonec mezi funkcemi.
+
+\end{description}
+
+%% ===== Povinné závěrečné části =====
+\section{Využití prostředků AI}
+Jako AI model jsme převážně používali Claude (Sonnet 5.5) a Gemini (Gemini 4 Hydrogen). Používali jsme je jako code review a také k vysvětlení některých složitějších témat. V případě problémů, jejichž řešení jsme neznali, jsme se obraceli na AI. Problém jsme jí popsali a její návrhy řešení jsme následně posoudili, upravili a ověřili. Například u \id{in_parens} byl problém, že výraz končil na konci řádku, i když argumenty volání pokračovaly. Zeptali jsme se, kde se tato chyba vyskytuje a opravili jsme ji. Typicky prvně AI dala nějaké otázky vztahující se na ten problém, abychom k tomu došli sami. Kód generovala jen u některých testů, když jsme popsali testovanou situaci (např. \id{test_expr_internal}) nebo u zdlouhavých částí, které se opakovaly (např. část funkce \id{is_keyword} v scanner.c). AI navrhla, že ve scanner.c je bug v odsazení uvnitř závorek, my jsme to ale zkonzultovali a přišli na to, že podle specifikace to je opravdu správně. AI jsme také používali na úpravu a částečnou generaci doxygen komentářů ve zdrojovém kódu.
+
+\begin{thebibliography}{9}
+    \bibitem{djb2}
+    \emph{Hash Functions}. [online]. Dostupné z: \url{http://www.cse.yorku.ca/~oz/hash.html}.
+\end{thebibliography}
+
+%% ===== Přílohy =====
+\appendix
+\newgeometry{margin=1cm}
+\begin{landscape}
+\thispagestyle{empty}
+\section{Diagram konečného automatu lexikálního analyzátoru}
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth,height=0.85\textheight,keepaspectratio]{automat.png}
+  \caption{Diagram konečného automatu lexikálního analyzátoru}
+  \label{fig:automat}
+\end{figure}
+\end{landscape}
+\restoregeometry
+Diagram specifikuje lexikální analyzátor použitý v našem řešení. Výsledný lexikální analyzátor má však mnoho odchylek od standardního modelu.
+\begin{itemize}
+\item Víceřádkové řetězcové literály: Pro přehlednost diagramu nejsou v DKA zobrazeny. V řešení leží ve stejném stavu s jednořádkovými řetězci pomocí příznaku \id{line_string}. Po přečtení trojice uvozovek se změní příznak a vyhodnocuje se víceřádkový řetězcový literál dle zadání.
+\item Odsazení (\id{TOK_INDENT}, \id{TOK_DEDENT}): Odsazení se zpracovává vždy na začátku nového řádku podle počtu mezer a zásobníku úrovní odsazení, ještě před stavem \id{SCAN_START}.
+\item Klíčová slova: Místo rozvětvování DKA pro každé klíčové slovo, jsou vyhodnocovány přímo v \id{F_ID} (\id{SCAN_ID}), díky pomocné funkci, která každý identifikátor porovná s klíčovými slovy.
+\item Data pro syntaktickou analýzu: Lexikální analyzátor zaznamenává nad rámec DKA data o jednotlivých lexémech (\id{had_newline}, \id{line_count},…), která jsou použita v dalších částech překladače.
+\end{itemize}
+
+\section{LL gramatika}
+
+\subsection{Doplňující pravidla gramatiky}
+
+\begin{itemize}
+    \item \textbf{NL:}
+    Odpovídá podmínce
+    \texttt{had\_newline == true}.
+
+    \item \textbf{Výrazy:}
+    Neterminál \textit{expr} představuje výraz
+    zpracovaný precedenční analýzou. Zahrnuje
+    také volání funkcí, případně s více seznamy
+    argumentů, booleovské literály a operátory.
+
+    \item \textbf{Zpracování NL:}
+    Token smí obsahovat NL pouze tam, kde to
+    pravidla výslovně povolují: u NL, na začátku
+    příkazu v \textit{statement\_list} a u tokenů
+    \texttt{TOK\_INDENT} a \texttt{TOK\_DEDENT}.
+    Jinde je NL chybou 2. Výjimkou je NL uvnitř
+    závorek.
+
+    \item \textbf{Volání funkcí:}
+    Neterminál \textit{args\_lists} se zpracovává
+    z \textit{expr}. Při rozpoznávání
+    \texttt{TOK\_ID} a \texttt{TOK\_LPAR}
+    nesmí být přítomno NL.
+\end{itemize}
+
+\input{LL_gram}
+
+\input{LL_tab}
+
+\section{Precedenční tabulka}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{l|ccccccccccc}
+        & un & \texttt{* /} & \texttt{+ -} & rel & eq
+        & \texttt{\&\&} & \texttt{||} & \texttt{(}
+        & \texttt{)} & i & \texttt{\$} \\
+        \hline
+        un & $<$ & $>$ & $>$ & $>$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+        \texttt{* /} & $<$ & $>$ & $>$ & $>$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+        \texttt{+ -} & $<$ & $<$ & $>$ & $>$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+        rel & $<$ & $<$ & $<$ & & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+        eq & $<$ & $<$ & $<$ & $<$ & & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+        \texttt{\&\&} & $<$ & $<$ & $<$ & $<$ & $<$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+        \texttt{||} & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & $>$ & $<$ & $>$ & $<$ & $>$ \\
+        \texttt{(} & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & $=$ & $<$ & \\
+        \texttt{)} & & $>$ & $>$ & $>$ & $>$ & $>$ & $>$ & & $>$ & & $>$ \\
+        i & & $>$ & $>$ & $>$ & $>$ & $>$ & $>$ & & $>$ & & $>$ \\
+        \texttt{\$} & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & & $<$ & ok \\
+    \end{tabular}
+    \caption{Precedenční tabulka použitá při precedenční syntaktické analýze výrazů}
+    \label{tab:prec}
+\end{table}
+\end{document}

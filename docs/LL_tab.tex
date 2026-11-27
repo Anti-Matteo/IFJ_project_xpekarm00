@@ -1,0 +1,68 @@
+% AI: Claude (Opus 5.5), prompt: "už je to správně ale celkem se mi rozhodily random stránky, dokážeme to upravit aby to bylo hezčí?"
+% Pouze sazba (rozlozeni stranky). Obsah tabulky i text legendy jsou autoruv.
+% V preambuli navic: \usepackage{adjustbox}
+\newgeometry{margin=1.5cm}
+\begin{landscape}
+\thispagestyle{empty}
+\section{LL tabulka}
+\begin{table}[H]
+  \centering
+  \scriptsize
+  \setlength{\tabcolsep}{2.5pt}
+  \renewcommand{\arraystretch}{1.2}
+  \begin{adjustbox}{max width=\linewidth, max totalheight=0.76\textheight}
+  \begin{tabular}{|l|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+  \hline
+  \textbf{Neterminál} & \rot{IMPORT} & \rot{DEF} & \rot{MAIN} & \rot{ID} & \rot{VAL/VAR} & \rot{RETURN} & \rot{IF} & \rot{WHILE} & \rot{(} & \rot{)} & \rot{,} & \rot{:} & \rot{TYPE} & \rot{=} & \rot{;} & \rot{INDENT} & \rot{DEDENT} & \rot{ELSE} & \rot{EOF} & \rot{LIT} & \rot{$+\;-$} & \rot{BINOP} \\ \hline\hline
+  \texttt{Program} & 1 &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{FunctionList} &  & \nl{2} & \nl{2} &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  & 3 &  &  &  \\ \hline
+  \texttt{Function} &  & \nl{4} & \nl{4} &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{OptMain} &  & 6 & 5 &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{OptMainSuffix} &  & \nl{7} \nnl{8} &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{OptType} &  &  &  &  &  &  &  &  &  &  &  & 9 &  & \nnl{10} &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{ParamLists} &  &  &  &  &  &  &  &  & \nnl{11} &  &  & \nnl{12} &  & \nnl{12} &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{ParamList} &  &  &  & 13 &  &  &  &  &  & 14 &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{NonEmptyParamListOpt} &  &  &  &  &  &  &  &  &  & 16 & 15 &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{AfterComma} &  &  &  & 17 &  &  &  &  &  & \nl{18} &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{Param} &  &  &  & 19 &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{Type} &  &  &  &  &  &  &  &  &  &  &  &  & 20--24 &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{FunctionBody} &  &  &  & \nnl{26} &  &  &  &  & \nnl{26} &  &  &  &  &  &  & 25 &  &  &  & \nnl{26} & \nnl{26} &  \\ \hline
+  \texttt{Block} &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  & 27 &  &  &  &  &  &  \\ \hline
+  \texttt{StatementList} &  &  &  & 28 & 28 & 28 & 28 & 28 & 28 &  &  &  &  &  &  &  &  &  &  & 28 & 28 &  \\ \hline
+  \texttt{AfterStatementEnd} &  &  &  & \nl{30} & \nl{30} & \nl{30} & \nl{30} & \nl{30} & \nl{30} &  &  &  &  &  & \nnl{29} &  & 31 &  &  & \nl{30} & \nl{30} &  \\ \hline
+  \texttt{AfterSemi} &  &  &  & 32 & 32 & 32 & 32 & 32 & 32 &  &  &  &  &  &  &  & 33 &  &  & 32 & 32 &  \\ \hline
+  \texttt{Statement} &  &  &  & 36/37$^{*}$ & 34/35 & 38 & 39 & 40 & 37 &  &  &  &  &  &  &  &  &  &  & 37 & 37 &  \\ \hline
+  \texttt{IfBranch} &  &  &  &  &  &  & 41 &  &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{ElseBranch} &  &  &  & 43 & 43 & 43 & 43 & 43 & 43 &  &  &  &  &  & 43 &  & 43 & \nl{42} &  & 43 & 43 &  \\ \hline
+  \texttt{AfterElse} &  &  &  &  &  &  & \nnl{44} &  &  &  &  &  &  &  &  & 45 &  &  &  &  &  &  \\ \hline
+  \texttt{AfterReturn} &  &  &  & \nnl{46} \nl{47} & 47 & 47 & 47 & 47 & \nnl{46} \nl{47} &  &  &  &  &  & 47 &  & 47 &  &  & \nnl{46} \nl{47} & \nnl{46} \nl{47} &  \\ \hline
+  \texttt{ArgsLists} &  &  &  &  &  &  &  &  & \nnl{48} &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{ArgsListsContinue} &  & 50 & 50 & \nl{50} & \nl{50} & \nl{50} & \nl{50} & \nl{50} & \nnl{49} \nl{50} & 50 & 50 &  &  &  & 50 &  & 50 &  & 50 & \nl{50} & 50 & 50 \\ \hline
+  \texttt{ArgList} &  &  &  & 51 &  &  &  &  & 51 & 52 &  &  &  &  &  &  &  &  &  & 51 & 51 &  \\ \hline
+  \texttt{NonEmptyArgListOpt} &  &  &  &  &  &  &  &  &  & 54 & 53 &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+  \texttt{ArgsAfterComma} &  &  &  & 55 &  &  &  &  & 55 & \nl{56} &  &  &  &  &  &  &  &  &  & 55 & 55 &  \\ \hline
+  \texttt{Arg} &  &  &  & 57 &  &  &  &  & 57 &  &  &  &  &  &  &  &  &  &  & 57 & 57 &  \\ \hline
+  \texttt{InlineExpr} &  &  &  & \nnl{58} &  &  &  &  & \nnl{58} &  &  &  &  &  &  &  &  &  &  & \nnl{58} & \nnl{58} &  \\ \hline
+  \end{tabular}
+  \end{adjustbox}
+  \caption{LL tabulka syntaktického analyzátoru}
+  \label{tab:ll}
+
+  \vspace{0.4em}
+  \begin{minipage}{\linewidth}
+    \footnotesize
+    \textbf{Legenda:}
+    \texttt{nl} označuje token, kterému předchází konec řádku.
+    Značka \texttt{$\neg$nl} označuje token bez předcházejícího
+    konce řádku. Čísla odkazují na pravidla gramatiky.
+    Sloupec \texttt{TYPE} sdružuje terminály
+    \texttt{TOK\_KW\_INT}, \texttt{TOK\_KW\_DOUBLE},
+    \texttt{TOK\_KW\_STRING}, \texttt{TOK\_KW\_UNIT}
+    a \texttt{TOK\_KW\_BOOLEAN} (pravidla 20--24).
+    Sloupec \texttt{VAL/VAR} sdružuje pravidla 34 a 35.
+    U pravidel 36 a 37 ve sloupci \texttt{ID} se rozhoduje
+    podle následujícího tokenu (\texttt{peek(1)}).
+  \end{minipage}
+\end{table}
+\end{landscape}
+\restoregeometry

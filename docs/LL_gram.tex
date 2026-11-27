@@ -1,0 +1,254 @@
+\renewcommand{\arraystretch}{1.2}
+\setlength{\LTpre}{0pt}
+\setlength{\LTpost}{0pt}
+
+\begin{longtable}{
+    @{}
+    >{\raggedleft\arraybackslash}p{0.055\textwidth}
+    >{\RaggedRight\arraybackslash}p{0.57\textwidth}
+    >{\RaggedRight\arraybackslash}p{0.30\textwidth}
+    @{}
+}
+\caption{Gramatika LL}\\
+\hline
+\textbf{\#} & \textbf{Produkce} & \textbf{Poznámka} \\
+\hline
+\endfirsthead
+
+\hline
+\textbf{\#} & \textbf{Produkce} & \textbf{Poznámka} \\
+\hline
+\endhead
+
+\hline
+\multicolumn{3}{r}{\small Pokračování na další stránce}\\
+\endfoot
+
+\hline
+\endlastfoot
+
+1  & \nt{program} $\to$
+   \tok{TOK_KW_IMPORT} \tok{TOK_ID}
+   \tok{TOK_PERIOD} \tok{TOK_STAR}
+   \nt{function\_list} \tok{TOK_EOF}
+   & \tok{TOK_ID} musí mít hodnotu \tok{ifj26}. \\
+
+2  & \nt{function\_list} $\to$
+   \nt{function} \nt{function\_list}
+   & \\
+
+3  & \nt{function\_list} $\to \varepsilon$
+   & Konec souboru. \\
+
+4  & \nt{function} $\to$
+   \tok{NL} \nt{opt\_main}
+   \tok{TOK_KW_DEF} \tok{TOK_ID}
+   \nt{param\_lists} \nt{opt\_type}
+   \tok{TOK_ASSIGN} \nt{function\_body}
+   & \\
+
+5  & \nt{opt\_main} $\to$
+   \tok{TOK_MAIN} \nt{opt\_main\_suffix}
+   & \\
+
+6  & \nt{opt\_main} $\to \varepsilon$
+   & \\
+
+7  & \nt{opt\_main\_suffix} $\to \tok{NL}$
+   & \\
+
+8  & \nt{opt\_main\_suffix} $\to \varepsilon$
+   & Definice je na stejném řádku. \\
+
+9  & \nt{opt\_type} $\to$
+   \tok{TOK_COLON} \nt{type}
+   & \\
+
+10 & \nt{opt\_type} $\to \varepsilon$
+   & Typ lze v určitých případech odvodit. \\
+
+11 & \nt{param\_lists} $\to$
+   \tok{TOK_LPAR} \nt{param\_list}
+   \tok{TOK_RPAR} \nt{param\_lists}
+   & \\
+
+12 & \nt{param\_lists} $\to \varepsilon$
+   & \\
+
+13 & \nt{param\_list} $\to$
+   \nt{param} \nt{non\_empty\_param\_list\_opt}
+   & \\
+
+14 & \nt{param\_list} $\to \varepsilon$
+   & Prázdný seznam parametrů. \\
+
+15 & \nt{non\_empty\_param\_list\_opt} $\to$
+   \tok{TOK_COMMA} \nt{after\_comma}
+   & \\
+
+16 & \nt{non\_empty\_param\_list\_opt} $\to \varepsilon$
+   & \\
+
+17 & \nt{after\_comma} $\to$
+   \nt{param} \nt{non\_empty\_param\_list\_opt}
+   & \\
+
+18 & \nt{after\_comma} $\to \tok{NL}$
+   & Koncová čárka před novým řádkem.
+   NL uvnitř závorek nevadí, ale stále se
+   počítá pro pravidlo o koncové čárce. \\
+
+19 & \nt{param} $\to$
+   \tok{TOK_ID} \tok{TOK_COLON} \nt{type}
+   & \\
+
+20 & \nt{type} $\to \tok{TOK_KW_INT}$
+   & \\
+
+21 & \nt{type} $\to \tok{TOK_KW_DOUBLE}$
+   & \\
+
+22 & \nt{type} $\to \tok{TOK_KW_STRING}$
+   & \\
+
+23 & \nt{type} $\to \tok{TOK_KW_UNIT}$
+   & \\
+
+24 & \nt{type} $\to \tok{TOK_KW_BOOLEAN}$
+   & \\
+
+25 & \nt{function\_body} $\to \nt{block}$
+   & \\
+
+26 & \nt{function\_body} $\to \nt{inline\_expr}$
+   & \\
+
+27 & \nt{block} $\to$
+   \tok{TOK_INDENT} \nt{statement\_list}
+   \tok{TOK_DEDENT}
+   & \\
+
+28 & \nt{statement\_list} $\to$
+   \nt{statement} \nt{after\_statement\_end}
+   & \\
+
+29 & \nt{after\_statement\_end} $\to$
+   \tok{TOK_SEMI} \nt{after\_semi}
+   & \\
+
+30 & \nt{after\_statement\_end} $\to$
+   \tok{NL} \nt{statement\_list}
+   & \\
+
+31 & \nt{after\_statement\_end} $\to \varepsilon$
+   & \\
+
+32 & \nt{after\_semi} $\to \nt{statement\_list}$
+   & \\
+
+33 & \nt{after\_semi} $\to \varepsilon$
+   & \\
+
+34 & \nt{statement} $\to$
+   \tok{TOK_KW_VAL} \tok{TOK_ID}
+   \nt{opt\_type} \tok{TOK_ASSIGN}
+   \nt{inline\_expr}
+   & \\
+
+35 & \nt{statement} $\to$
+   \tok{TOK_KW_VAR} \tok{TOK_ID}
+   \nt{opt\_type} \tok{TOK_ASSIGN}
+   \nt{inline\_expr}
+   & \\
+
+36 & \nt{statement} $\to$
+   \tok{TOK_ID} \tok{TOK_ASSIGN}
+   \nt{inline\_expr}
+   & Rozlišení podle dvou tokenů
+   (\tok{peek(1)}). \\
+
+37 & \nt{statement} $\to \nt{expr}$
+   & Rozlišení podle dvou tokenů
+   (\tok{peek(1)}). \\
+
+38 & \nt{statement} $\to$
+   \tok{TOK_KW_RETURN} \nt{after\_return}
+   & \\
+
+39 & \nt{statement} $\to \nt{if\_branch}$
+   & \\
+
+40 & \nt{statement} $\to$
+   \tok{TOK_KW_WHILE} \nt{expr}
+   \tok{TOK_KW_DO} \nt{block}
+   & \\
+
+41 & \nt{if\_branch} $\to$
+   \tok{TOK_KW_IF} \nt{expr}
+   \tok{TOK_KW_THEN} \nt{block}
+   \nt{else\_branch}
+   & \\
+
+42 & \nt{else\_branch} $\to$
+   \tok{NL} \tok{TOK_KW_ELSE}
+   \nt{after\_else}
+   & \\
+
+43 & \nt{else\_branch} $\to \varepsilon$
+   & \\
+
+44 & \nt{after\_else} $\to \nt{if\_branch}$
+   & \\
+
+45 & \nt{after\_else} $\to \nt{block}$
+   & \\
+
+46 & \nt{after\_return} $\to \nt{inline\_expr}$
+   & \\
+
+47 & \nt{after\_return} $\to \varepsilon$
+   & Následuje \tok{;}, \tok{DEDENT}
+   nebo token s příznakem NL. \\
+
+48 & \nt{args\_lists} $\to$
+   \tok{TOK_LPAR} \nt{arg\_list}
+   \tok{TOK_RPAR} \nt{args\_lists\_continue}
+   & Voláno z \nt{expr}. \\
+
+49 & \nt{args\_lists\_continue} $\to$
+   \tok{TOK_LPAR} \nt{arg\_list}
+   \tok{TOK_RPAR} \nt{args\_lists\_continue}
+   & \\
+
+50 & \nt{args\_lists\_continue} $\to \varepsilon$
+   & \\
+
+51 & \nt{arg\_list} $\to$
+   \nt{arg} \nt{non\_empty\_arg\_list\_opt}
+   & \\
+
+52 & \nt{arg\_list} $\to \varepsilon$
+   & \\
+
+53 & \nt{non\_empty\_arg\_list\_opt} $\to$
+   \tok{TOK_COMMA} \nt{args\_after\_comma}
+   & \\
+
+54 & \nt{non\_empty\_arg\_list\_opt} $\to \varepsilon$
+   & \\
+
+55 & \nt{args\_after\_comma} $\to$
+   \nt{arg} \nt{non\_empty\_arg\_list\_opt}
+   & \\
+
+56 & \nt{args\_after\_comma} $\to \tok{NL}$
+   & Koncová čárka před novým řádkem.
+   NL uvnitř závorek nevadí. \\
+
+57 & \nt{arg} $\to \nt{expr}$
+   & \\
+
+58 & \nt{inline\_expr} $\to \nt{expr}$
+   & První token nesmí mít NL. \\
+
+\end{longtable}
