@@ -424,7 +424,7 @@ static type_t sem_body_result_type(sem_ctx_t *ctx, ast_node_t *body)
 
 static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node);
 static int sem_visit_block(sem_ctx_t *ctx, ast_node_t *block_node);
-static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node);
+static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t **node_ptr);
 static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node);
 static int sem_register_builtins(sem_ctx_t *ctx);
 static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node);
@@ -432,14 +432,15 @@ static int sem_analyze_func(sem_ctx_t *ctx, size_t index);
 
 /* --- Průchod výrazů --- */
 
-static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
+static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t **node_ptr)
 {
     assert(ctx != NULL);
-    if (node == NULL)
+    if (node_ptr == NULL || *node_ptr == NULL)
     {
         return ERR_OK;
     }
 
+    ast_node_t *node = *node_ptr;
     int rc = ERR_OK;
 
     switch (node->kind)
@@ -466,15 +467,27 @@ static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
 
     case AST_ID:
     {
-
         symbol_t *sym = scope_lookup(ctx->scopes, node->id.name);
-        if (sym == NULL || sym->kind != SYMBOL_VAR)
+        if (sym == NULL)
         {
             return ERR_SEMANTIC_UNDEFINED;
         }
+
+        if (sym->kind == SYMBOL_FUNC)
+        {
+            ast_node_t *call = ast_node_create(node->row, AST_CALL);
+            if (call == NULL)
+            {
+                return ERR_INTERNAL;
+            }
+            call->call.called_expression = node;
+            *node_ptr = call;
+            return sem_visit_call(ctx, call);
+        }
+
         node->data_type = type_to_ast_node(sym->data.var.type);
 
-        int rc = sem_rename_id_with_uid(node, sym->data.var.uid);
+        rc = sem_rename_id_with_uid(node, sym->data.var.uid);
         if (rc != ERR_OK)
         {
             return rc;
@@ -484,7 +497,7 @@ static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
     }
 
     case AST_UNOP:
-        rc = sem_visit_expr(ctx, node->unop.operand);
+        rc = sem_visit_expr(ctx, &node->unop.operand);
         if (rc != ERR_OK)
         {
             return rc;
@@ -519,12 +532,12 @@ static int sem_visit_expr(sem_ctx_t *ctx, ast_node_t *node)
         break;
 
     case AST_BINOP:
-        rc = sem_visit_expr(ctx, node->binop.left_operand);
+        rc = sem_visit_expr(ctx, &node->binop.left_operand);
         if (rc != ERR_OK)
         {
             return rc;
         }
-        rc = sem_visit_expr(ctx, node->binop.right_operand);
+        rc = sem_visit_expr(ctx, &node->binop.right_operand);
         if (rc != ERR_OK)
         {
             return rc;
@@ -626,7 +639,7 @@ static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
         ast_node_array_t *items = &args_list->params_args_array.list_array;
         for (size_t j = 0; j < items->node_count; j++)
         {
-            rc = sem_visit_expr(ctx, items->data_items[j]);
+            rc = sem_visit_expr(ctx, &items->data_items[j]);
             if (rc != ERR_OK)
             {
                 return rc;
@@ -640,40 +653,44 @@ static int sem_visit_call(sem_ctx_t *ctx, ast_node_t *call_node)
         return ERR_SEMANTIC_UNDEFINED;
     }
 
-    if (call_node->call.args_array.node_count != 1)
+    if (call_node->call.args_array.node_count != sym->data.func.list_count)
     {
         return ERR_SEMANTIC_ARGUMENTS;
     }
 
-    ast_node_t *args_list = call_node->call.args_array.data_items[0];
-    ast_node_array_t *items = &args_list->params_args_array.list_array;
-
-    if (sym->data.func.param_count != items->node_count)
+    size_t param_idx = 0;
+    for (size_t l = 0; l < sym->data.func.list_count; l++)
     {
-        return ERR_SEMANTIC_ARGUMENTS;
-    }
+        ast_node_t *args_list = call_node->call.args_array.data_items[l];
+        ast_node_array_t *items = &args_list->params_args_array.list_array;
 
-    if (strcmp(sym->name, "print") == 0 || strcmp(sym->name, "toStr") == 0)
-    {
-        ast_node_t *arg_type = items->data_items[0]->data_type;
-        if (arg_type == NULL)
+        if (items->node_count != sym->data.func.list_sizes[l])
         {
             return ERR_SEMANTIC_ARGUMENTS;
         }
-        call_node->data_type = type_to_ast_node(sym->data.func.return_type);
-        return ERR_OK;
-    }
 
-    for (size_t i = 0; i < items->node_count; i++)
-    {
-        ast_node_t *arg_node = items->data_items[i];
-        ast_node_t *expected_type = type_to_ast_node(sym->data.func.params[i].type);
-
-        if (arg_node->data_type != expected_type)
+        if (strcmp(sym->name, "print") == 0 || strcmp(sym->name, "toStr") == 0)
         {
-            if (!(expected_type == &ast_type_double && arg_node->data_type == &ast_type_int))
+            ast_node_t *arg_type = items->data_items[0]->data_type;
+            if (arg_type == NULL)
             {
                 return ERR_SEMANTIC_ARGUMENTS;
+            }
+            call_node->data_type = type_to_ast_node(sym->data.func.return_type);
+            return ERR_OK;
+        }
+
+        for (size_t i = 0; i < items->node_count; i++)
+        {
+            ast_node_t *arg_node = items->data_items[i];
+            ast_node_t *expected_type = type_to_ast_node(sym->data.func.params[param_idx++].type);
+
+            if (arg_node->data_type != expected_type)
+            {
+                if (!(expected_type == &ast_type_double && arg_node->data_type == &ast_type_int))
+                {
+                    return ERR_SEMANTIC_ARGUMENTS;
+                }
             }
         }
     }
@@ -729,7 +746,7 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
         symbol_t *sym = NULL;
         type_t final_type;
         const char *name = node->shared_def.variable_name->id.name;
-        rc = sem_visit_expr(ctx, node->shared_def.value);
+        rc = sem_visit_expr(ctx, &node->shared_def.value);
         if (rc != ERR_OK)
         {
             return rc;
@@ -788,7 +805,7 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
     case AST_ASSIGN:
     {
         symbol_t *sym = NULL;
-        rc = sem_visit_expr(ctx, node->assign.value);
+        rc = sem_visit_expr(ctx, &node->assign.value);
         if (rc != ERR_OK)
         {
             return rc;
@@ -833,7 +850,7 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
     {
         if (node->ret_node.value != NULL)
         {
-            rc = sem_visit_expr(ctx, node->ret_node.value);
+            rc = sem_visit_expr(ctx, &node->ret_node.value);
             if (rc != ERR_OK)
             {
                 return rc;
@@ -865,7 +882,7 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
     }
 
     case AST_IF:
-        rc = sem_visit_expr(ctx, node->if_condition.condition);
+        rc = sem_visit_expr(ctx, &node->if_condition.condition);
         if (rc != ERR_OK)
         {
             return rc;
@@ -892,7 +909,7 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
         return ERR_OK;
 
     case AST_WHILE:
-        rc = sem_visit_expr(ctx, node->while_loop.condition);
+        rc = sem_visit_expr(ctx, &node->while_loop.condition);
         if (rc != ERR_OK)
         {
             return rc;
@@ -905,10 +922,10 @@ static int sem_visit_stmt(sem_ctx_t *ctx, ast_node_t *node)
         return sem_visit_stmt(ctx, node->while_loop.body);
 
     case AST_EXPR_STMT:
-        return sem_visit_expr(ctx, node->expr_stmt.expression);
+        return sem_visit_expr(ctx, &node->expr_stmt.expression);
 
     default:
-        return sem_visit_expr(ctx, node);
+        return sem_visit_expr(ctx, &node);
     }
 }
 
@@ -1133,6 +1150,42 @@ static int sem_resolve_calls(sem_ctx_t *ctx, ast_node_t *node)
             return rc;
         }
         break;
+    case AST_ID:
+    {
+        const char *name = node->id.name;
+        size_t count = ctx->program->program.body.node_count;
+        size_t j;
+        for (j = 0; j < count; j++)
+        {
+            ast_node_t *item = ctx->program->program.body.data_items[j];
+            if (item->kind == AST_FUNC_DEF && item->func_def.params_array.node_count == 0 &&
+                strcmp(item->func_def.func_name->id.name, name) == 0)
+            {
+                break;
+            }
+        }
+
+        if (j == count)
+        {
+            break;
+        }
+        ast_node_t *called_func = ctx->program->program.body.data_items[j];
+        if (called_func->func_def.return_type != NULL)
+        {
+            break;
+        }
+
+        if (ctx->func_states[j] == FUNC_IN_PROGRESS)
+        {
+            return ERR_SEMANTIC_TYPE;
+        }
+        rc = sem_analyze_func(ctx, j);
+        if (rc != ERR_OK)
+        {
+            return rc;
+        }
+        break;
+    }
     case AST_CALL:
     {
         const char *name = node->call.called_expression->id.name;
@@ -1247,50 +1300,50 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
     int rc = ERR_OK;
     symtable_result_t sym_result;
     symbol_t *sym = NULL;
-    ast_node_array_t *list = NULL;
-    size_t count = 0;
 
-    if (func_node->func_def.params_array.node_count != 0)
+    ast_node_array_t *lists = &func_node->func_def.params_array;
+    for (size_t l = 0; l < lists->node_count && rc == ERR_OK; l++)
     {
-        list = &func_node->func_def.params_array.data_items[0]->params_args_array.list_array;
-        count = list->node_count;
-    }
-
-    for (size_t i = 0; i < count && rc == ERR_OK; i++)
-    {
-        ast_node_t *param = list->data_items[i];
-        if (param == NULL || param->kind != AST_PARAM)
+        ast_node_t *plist = lists->data_items[l];
+        if (plist == NULL || plist->kind != AST_ARGS_PARAMS_ARRAY)
         {
             rc = ERR_INTERNAL;
             break;
         }
+        ast_node_array_t *list = &plist->params_args_array.list_array;
 
-        const char *name = param->param.variable_name->id.name;
+        for (size_t i = 0; i < list->node_count && rc == ERR_OK; i++)
+        {
+            ast_node_t *param = list->data_items[i];
+            if (param == NULL || param->kind != AST_PARAM)
+            {
+                rc = ERR_INTERNAL;
+                break;
+            }
 
-        type_t declared_type = ast_node_to_type(param->param.declared_type);
-        if (declared_type == TYPE_UNKNOWN)
-        {
-            rc = ERR_SEMANTIC_UNDEFINED;
-            break;
-        }
+            const char *name = param->param.variable_name->id.name;
 
-        sym_result = scope_declare(ctx->scopes, name, &sym);
-        if (sym_result == SYMTABLE_ERR_ALREADY_EXISTS)
-        {
-            rc = ERR_SEMANTIC_REDEFINE;
-            break;
-        }
-        else if (sym_result == SYMTABLE_ERR_ALLOC)
-        {
-            rc = ERR_INTERNAL;
-            break;
-        }
-        sym->data.var.type = declared_type;
-        sym->data.var.is_mutable = false;
-        rc = sem_rename_id_with_uid(param->param.variable_name, sym->data.var.uid);
-        if (rc != ERR_OK)
-        {
-            break;
+            type_t declared_type = ast_node_to_type(param->param.declared_type);
+            if (declared_type == TYPE_UNKNOWN)
+            {
+                rc = ERR_SEMANTIC_UNDEFINED;
+                break;
+            }
+
+            sym_result = scope_declare(ctx->scopes, name, &sym);
+            if (sym_result == SYMTABLE_ERR_ALREADY_EXISTS)
+            {
+                rc = ERR_SEMANTIC_REDEFINE;
+                break;
+            }
+            else if (sym_result == SYMTABLE_ERR_ALLOC)
+            {
+                rc = ERR_INTERNAL;
+                break;
+            }
+            sym->data.var.type = declared_type;
+            sym->data.var.is_mutable = false;
+            rc = sem_rename_id_with_uid(param->param.variable_name, sym->data.var.uid);
         }
     }
 
@@ -1302,7 +1355,7 @@ static int sem_visit_func_def(sem_ctx_t *ctx, ast_node_t *func_node)
         }
         else
         {
-            rc = sem_visit_expr(ctx, func_node->func_def.body);
+            rc = sem_visit_expr(ctx, &func_node->func_def.body);
         }
     }
 
